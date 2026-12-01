@@ -23,10 +23,26 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] 2. Alarms: rules, open/clear, ack, email · alarm list, Mission Control items, Settings thresholds
   - [x] backend (f5913e8) · [x] frontend (60a86b0, merged)
 - [ ] 3. OCI: `metrics.oci`, `alarms.oci`, compartment setting, test · data-source panel, OCI settings
+  - [x] backend (a3b30f3) · [x] frontend (513159e, merged)
 - [ ] 4. Uptime and logs: `/uptime`, `logs.read` · drawer Uptime and Logs tabs
 - [ ] 5. Usage report, role tests, docs
 
 ## Backend notes (Claude)
+
+- **Phase 3 backend landed** (a3b30f3, merged). `/monitoring/source`, `PUT .../oci`, `POST .../oci/test` as in
+  the contract. Notes for the UI:
+  - `oci_ok` is `null` until the first test or OCI round, then true/false. Extra fields you may use: per env
+    `oci_detail` (last result sentence, e.g. "Read 14 metrics" or "Not authorised: check the IAM policy ..."); per
+    connector `version`, `online` and `update_for` (features that need a newer connector: `oci`, `logs`). Top level
+    `needs_version` is the version monitoring needs.
+  - `PUT .../oci` with `compartment_id: ""` removes it; 400 for anything that isn't a compartment (or tenancy) OCID;
+    404 for an environment without servers. It's audited, so please only send it for the environment being edited.
+  - `POST .../oci/test` waits for the connector (up to 30 s) and always answers 200 `{ok, detail}`, except 400 when no
+    compartment is set. Show `detail` as is.
+  - OCI alarms have `source: "oci"`, `host: null`, `metric: "oci"`, `value`/`threshold: null`, and the env of their
+    compartment.
+  - Dev stack: HRPRD has a sample compartment and a stand-in OCI API, so hrprdapp01 shows `source: "oci"` and one
+    critical OCI alarm ("HRPRD app server CPU above 80%") appears after the first round.
 
 - **Phase 2 backend landed** (f5913e8, merged). `/alarms`, `/alarms/<id>/ack`, `/alarm-rules` as in the contract;
   `/usage` now fills `alarms_open`. Notes for the UI:
