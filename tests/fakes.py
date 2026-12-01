@@ -52,6 +52,15 @@ class FakeServers:
                 out, code = "ssh: connect to host timed out\n", 255
             else:
                 out = self.host_metrics(host)
+        elif "LOG|file" in stdin:                                    # logs.read
+            sub = re.search(r"^SUB=(\S+)$", stdin, re.M).group(1).strip("'")
+            pat = re.search(r"^PAT=(\S+)$", stdin, re.M).group(1).strip("'")
+            lines = int(re.search(r"^LINES=(\d+)$", stdin, re.M).group(1))
+            name = pat.replace("*", "1201")
+            path = f"/u01/cfg/{sub.replace('*', 'PIA')}/{name}"
+            body = "".join(f"{time.strftime('%H.%M.%S')} PSAPPSRV.{i} (0) [{name}] line {i}\n" for i in range(1, 1501))
+            body = "".join(body.splitlines(True)[-lines:])
+            out = f"LOG|file|{path}|{len(body)}|2026-12-01T22:00:00Z\n" + body
         elif "hostname" in command and "uptime" in command:
             out = f"{host}\nopc\n 10:00 up 3 days\n"
         elif "sstatus" in command or "-p status" in command or "-w status" in command:

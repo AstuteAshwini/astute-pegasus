@@ -136,11 +136,12 @@ OPERATIONS = {
     "metrics.host": "Read a server's CPU, memory, load and disk use from /proc and df (read-only)",
     "metrics.oci": "Read a compartment's instance metrics from the OCI Monitoring API (read-only)",
     "alarms.oci": "List a compartment's OCI alarms that are firing (read-only)",
+    "logs.read": "Read the last lines of one PeopleSoft log from a fixed list, under PS_CFG_HOME (read-only)",
 }
 # allowed when local policy is read_only: nothing here changes a server
 READ_ONLY_OPERATIONS = {"ping", "domain.status", "levels", "catalog", "host.idle", "access.check", "discover",
                         "os.check", "space.check", "tls.check", "metrics.host",
-                        "metrics.oci", "alarms.oci"}
+                        "metrics.oci", "alarms.oci", "logs.read"}
 
 
 class OperationError(Exception):
