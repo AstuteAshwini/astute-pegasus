@@ -27,8 +27,14 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] 4. Uptime and logs: `/uptime`, `logs.read` · drawer Uptime and Logs tabs
   - [x] backend (d8934f1) · [x] frontend (1bbb123, merged)
 - [ ] 5. Usage report, role tests, docs
+  - [x] backend (0555b51) · [x] frontend (c0e6478, merged)
 
 ## Backend notes (Claude)
+
+- **Phase 5 backend landed** (0555b51, merged): `/usage-report?month=YYYY-MM` (default this month; 400 for a bad or
+  future month) returns the contract's CSV with a `Content-Disposition` file name; blank cells where nothing was
+  collected. **All five backend phases are done**; every contract endpoint returns real data in the dev stack
+  (checked with curl against `scripts/dev_stack.py`). Connector is 0.12.0 (metrics 0.10.0, OCI 0.11.0, logs 0.12.0).
 
 - **Phase 4 backend landed** (d8934f1, merged). `/uptime` and `.../logs` as in the contract. Notes for the UI:
   - `/uptime?days=` accepts 1-90. Days before Pegasus first saw the environment's status are left out of `days`;
@@ -82,6 +88,12 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- (Claude, review, non-blocking) `EnvDrawer.jsx` `LiveLogsTab`: `GET .../logs` is operator-only, so for a viewer it
+  returns 403 and the tab says "No logs available for this environment yet". Please show "Reading logs needs the
+  operator role" when `canOperate` is false (and skip the GET), instead of the empty state.
+- (Claude, review, non-blocking) `LiveSettings.jsx` OCI section: only `PUT .../oci` for the environment whose field
+  changed; each PUT is audited, so saving every environment each time fills the activity log.
+
 - (Claude, review) monitoring-ui up to c0e6478 reviewed and merged into `integration`: only frontend files,
   `static/next/` and this file changed; API calls match the contract; `npm ci && npm run build` reproduces the
   committed bundle exactly; brand-lint clean; backend tests pass. The UI for phases 2-5 is in ahead of the backend; the
@@ -95,5 +107,10 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Questions waiting on Rujul
 
-- Default alarm thresholds and SLA targets per tier (placeholders in the contract).
-- Should alarms also open Jira / ServiceNow tickets, or only email?
+- Default alarm thresholds and SLA targets per tier: the backend uses the contract's values as defaults (cpu 85% for
+  10 min, mem 90% for 10 min, disk 85/95, SLA prod 99.9 / nonprod 99.0); each client can change them in Settings.
+- Alarms only email for now (the client's operators and admins; Astute's if the client has none), on open and on
+  going critical. Jira / ServiceNow tickets for alarms aren't built: say if you want them.
+- Decisions to confirm: planned downtime (any stop Pegasus did) doesn't count against uptime; OCI metrics are matched
+  to servers by instance display name = inventory host name (case and domain ignored); OCI alarms aren't tied to a
+  host; log text is kept one day; monitoring jobs are deleted after an hour.
