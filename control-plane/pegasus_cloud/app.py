@@ -34,7 +34,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, abort, g, jsonify, request, send_file, send_from_directory, session
 
-from . import __version__, advisory, auth, evaluate as ev, jira as jiramod, mailer, protocol, servicenow as snmod, sshkeys
+from . import __version__, advisory, auth, evaluate as ev, jira as jiramod, mailer, monitoring as mon, protocol, \
+    servicenow as snmod, sshkeys
 
 DATA_DIR = Path(os.environ.get("PEGASUS_DATA", Path(__file__).resolve().parent.parent / "data"))
 DB_PATH = DATA_DIR / "pegasus.db"
@@ -65,6 +66,8 @@ THREADS = int(os.environ.get("PEGASUS_THREADS", "48"))      # connectors hold on
 STATUS_EVERY = int(os.environ.get("PEGASUS_STATUS_EVERY", "600"))
 # Patch watch: how often Pegasus re-reads every environment's patch levels and Oracle's latest releases by itself.
 PATCH_WATCH_HOURS = float(os.environ.get("PEGASUS_PATCH_WATCH_HOURS", "24"))
+# Monitoring: how often (seconds) Pegasus asks each client's connector for host metrics; 0 turns the loop off.
+MONITOR_EVERY = int(os.environ.get("PEGASUS_MONITOR_EVERY", "60"))
 # Sign in with Google (OpenID Connect). Only people who already have a Pegasus account (same email) get in; Pegasus
 # keeps deciding what each of them can see and do. GOOGLE_DOMAIN limits it to one Google Workspace (e.g. beastute.com).
 GOOGLE_CLIENT_ID = os.environ.get("PEGASUS_GOOGLE_CLIENT_ID", "")
@@ -151,12 +154,13 @@ CREATE INDEX IF NOT EXISTS access_requests_client ON access_requests (client_id,
 CREATE TABLE IF NOT EXISTS removed_environments (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, environment TEXT NOT NULL,
   servers TEXT NOT NULL, schedules TEXT NOT NULL, removed_by TEXT, removed_at REAL NOT NULL, restored_at REAL);
 """
-MIGRATIONS = {"jobs": [("kind", "TEXT"), ("meta", "TEXT"), ("finalized", "INTEGER NOT NULL DEFAULT 0")],
+MIGRATIONS = {"jobs": [("kind", "TEXT"), ("meta", "TEXT"), ("finalized", "INTEGER NOT NULL DEFAULT 0"),
+                       ("for_connector", "TEXT")],
               "connectors": [("public_key", "TEXT"), ("cert_serial", "TEXT"), ("cert_not_after", "REAL"),
                              ("cert_issued_at", "REAL"), ("prev_public_key", "TEXT"), ("prev_until", "REAL"),
                              ("update_to", "TEXT"), ("update_state", "TEXT"), ("update_version", "TEXT"),
                              ("update_detail", "TEXT"), ("update_at", "REAL"), ("can_update", "INTEGER"),
-                             ("update_requested_at", "REAL")],
+                             ("update_requested_at", "REAL"), ("last_sample", "REAL"), ("oci_sdk", "INTEGER")],
               "access_keys": [("expires_on", "TEXT")],
               "users": [("invite_hash", "TEXT"), ("invite_expires", "REAL")],
               "schedules": [("plan", "TEXT")],
@@ -190,6 +194,7 @@ def close_db(_):
 def init_db():
     c = connect()
     c.executescript(SCHEMA)
+    c.executescript(mon.SCHEMA)
     for table, cols in MIGRATIONS.items():
         have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
         for name, kind in cols:
@@ -1373,7 +1378,8 @@ def plan_steps(servers, action):
 
 
 # what each action needs from the connector, for actions newer connectors added
-NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0"}
+NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0",
+                 "metrics": "0.10.0"}
 DEFAULT_PARALLEL = 4
 DEFAULT_KEEP_BACKUPS = 2
 # steps that can run on several servers at once: each is put in a phase (consecutive steps of one phase run together)
@@ -1829,7 +1835,8 @@ def job_view(j, with_steps=False):
 
 def recent_jobs(cid, limit=25):
     return [job_view(j) for j in db().execute(
-        "SELECT * FROM jobs WHERE client_id=? AND COALESCE(kind,'')<>'status_auto' ORDER BY created_at DESC LIMIT ?",
+        "SELECT * FROM jobs WHERE client_id=? AND COALESCE(kind,'') NOT IN ('status_auto','metrics','oci_test') "
+        "ORDER BY created_at DESC LIMIT ?",
         (cid, limit))]
 
 
@@ -2015,6 +2022,8 @@ def finalize(j):
     meta = jload(j["meta"], {}) or {}
     pairs = step_results(j)
     record_states(j, pairs)
+    if kind == "metrics":
+        store_metrics(j, pairs)
     if kind == "certs":
         store_certs(cid, j, pairs)
     if kind in ("levels", "apply"):
@@ -3777,6 +3786,201 @@ def expire_access(today=None):
               account=rec["account"] or "", ended=rec["expires_on"], job=jid)
 
 
+# ---------------------------------------------------------------- monitoring: host metrics (monitoring.py has the maths)
+PROCESS_ID = "p_" + uuid.uuid4().hex[:12]       # who holds the monitoring lock when several processes share the data
+MONITOR_KINDS = ("metrics", "oci_test")        # light jobs: no approval or ticket, out of recent jobs, purged after an hour
+# a connector running one of these is busy changing something: monitoring leaves it alone that minute
+CHANGE_KINDS = ("start", "stop", "restart", "clearcache", "apply", "stage", "recover")
+METRICS_PARALLEL = 8
+METRICS_STALE = 5 * 60          # a metrics job still running after this is given up on
+_monitor_state = {"cleanup": 0, "rollup": 0}
+
+
+def monitor_hosts(cid):
+    """Every server of the client once (by address), with the environments it belongs to."""
+    hosts = {}
+    for s in db().execute("SELECT * FROM servers WHERE client_id=? ORDER BY environment COLLATE NOCASE, id", (cid,)):
+        s = row(s)
+        h = hosts.setdefault(host_key(s), dict(s, envs=[]))
+        if s["environment"] not in h["envs"]:
+            h["envs"].append(s["environment"])
+    return list(hosts.values())
+
+
+def capable_connectors(cid, feature="metrics", online=True):
+    cons = db().execute("SELECT * FROM connectors WHERE client_id=? AND revoked=0 ORDER BY created_at", (cid,)).fetchall()
+    now = time.time()
+    return [c for c in cons if not is_newer(NEEDS_VERSION[feature], c["version"] or "0")
+            and (not online or (c["last_seen"] and now - c["last_seen"] < ONLINE_WINDOW))]
+
+
+def connector_busy(con_id):
+    return bool(db().execute(
+        f"SELECT 1 FROM jobs WHERE connector_id=? AND status='running' AND (kind IN ({','.join('?' * len(CHANGE_KINDS))}) "
+        "OR kind LIKE 'access.%')", (con_id, *CHANGE_KINDS)).fetchone())
+
+
+def queue_light_job(cid, kind, title, steps, con_id, ttl, env=None, meta=None, parallel=1, created_by=None):
+    """A job for one connector without the change-job checks (approval, tickets, one job per environment). Used for
+    monitoring reads that run every minute and for log reads."""
+    jid = "j_" + uuid.uuid4().hex[:16]
+    now = time.time()
+    params = {"steps": steps, "stop_on_failure": False}
+    if parallel > 1 and len(steps) > 1:
+        params.update(steps=[dict(st, phase=kind, lane=(st.get("target") or {}).get("ip") or
+                                  (st.get("target") or {}).get("host") or f"#{i}") for i, st in enumerate(steps)],
+                      parallel=min(parallel, len(steps)))
+    db().execute("INSERT INTO jobs (id, client_id, environment, title, params, status, created_by, created_at, "
+                 "expires_at, kind, meta, for_connector) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (jid, cid, env, title, json.dumps(params), "queued", created_by or "Pegasus (monitoring)", now,
+                  now + ttl, kind, json.dumps(meta or {}), con_id))
+    return jid
+
+
+def metrics_steps(cid, hosts):
+    return [{"op": "metrics.host", "target": target_of(h), "label": f"Metrics of {h['host'] or h['ip']}",
+             "ignore_failure": True, "independent": True} for h in hosts]
+
+
+def queue_metrics(cid, now=None):
+    """One metrics round for the client, if a capable connector is online and free. Nothing is queued up behind a
+    round still in progress: that minute is simply skipped."""
+    now = now or time.time()
+    hosts = monitor_hosts(cid)
+    if not hosts:
+        return None
+    for j in db().execute("SELECT id, status, claimed_at, created_at FROM jobs WHERE client_id=? AND kind='metrics' "
+                          "AND status IN ('queued','running')", (cid,)).fetchall():
+        if j["status"] == "running" and now - (j["claimed_at"] or j["created_at"]) > METRICS_STALE:
+            db().execute("UPDATE jobs SET status='failed', finished_at=?, note='metrics round took too long' "
+                         "WHERE id=? AND status='running'", (now, j["id"]))
+            continue
+        return None
+    cons = [c for c in capable_connectors(cid) if not connector_busy(c["id"])]
+    if not cons:
+        return None
+    steps = metrics_steps(cid, hosts)
+    steps += oci_steps(cid)
+    return queue_light_job(cid, "metrics", "collect host metrics", steps, cons[0]["id"], ttl=max(2 * MONITOR_EVERY, 60),
+                           parallel=METRICS_PARALLEL)
+
+
+def oci_steps(cid):
+    return []
+
+
+def store_metrics(j, pairs):
+    """Samples from a finished metrics round: SSH values per host, OCI's cpu and memory where it has them."""
+    cid = j["client_id"]
+    t = j["finished_at"] or j["claimed_at"] or time.time()
+    ssh, oci = {}, {}
+    for st, r in pairs:
+        if not r or not isinstance(r.get("data"), dict):
+            continue
+        if st["op"] == "metrics.host" and r.get("exit_code") == 0:
+            host = (st.get("target") or {}).get("host") or r["data"].get("host")
+            if host:
+                ssh[host] = mon.host_values(r["data"])
+    n = mon.store_samples(db(), cid, mon.merge_sources(ssh, oci), t)
+    if n and j["connector_id"]:
+        db().execute("UPDATE connectors SET last_sample=? WHERE id=?", (t, j["connector_id"]))
+    return n
+
+
+def purge_monitor_jobs(now=None):
+    """Monitoring rounds are only needed until they're stored: drop them (and their output) after an hour."""
+    now = now or time.time()
+    kinds = ",".join("?" * len(MONITOR_KINDS))
+    old = (*MONITOR_KINDS, now - 3600)
+    db().execute(f"DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE kind IN ({kinds}) AND finalized=1 "
+                 f"AND created_at<?)", old)
+    db().execute(f"DELETE FROM jobs WHERE kind IN ({kinds}) AND finalized=1 AND created_at<?", old)
+
+
+def monitor_tick(now=None, force=False):
+    """One minute of monitoring: queue a metrics round per client, roll up, and once an hour clean up. Only the
+    process holding the lock does it; returns False when another process has it."""
+    now = now or time.time()
+    if not mon.take_lock(db(), "monitoring", PROCESS_ID, max(MONITOR_EVERY, 30) * 3, now):
+        return False
+    expire_stale()
+    for c in db().execute("SELECT id FROM clients").fetchall():
+        try:
+            queue_metrics(c["id"], now)
+        except Exception as e:                       # one client's problem never stops the others
+            app.logger.warning("metrics round for %s not queued: %s", c["id"], e)
+    mon.rollup(db(), now, since=_monitor_state["rollup"] or None)
+    _monitor_state["rollup"] = now
+    if force or now - _monitor_state["cleanup"] > 3600:
+        _monitor_state["cleanup"] = now
+        mon.cleanup(db(), now)
+        purge_monitor_jobs(now)
+    return True
+
+
+def monitoring_loop():
+    time.sleep(5)
+    while True:
+        try:
+            with app.app_context():
+                monitor_tick()
+        except Exception as e:                       # keep monitoring even if one round fails
+            app.logger.warning("monitoring round failed: %s", e)
+        time.sleep(MONITOR_EVERY)
+
+
+def env_of_hosts(cid):
+    """[(env, host name, tier)] for every server of the client, once per environment."""
+    seen, out = set(), []
+    for s in db().execute("SELECT environment, tier, host, ip FROM servers WHERE client_id=? "
+                          "ORDER BY environment COLLATE NOCASE, id", (cid,)):
+        name = s["host"] or s["ip"]
+        if (s["environment"], name) not in seen:
+            seen.add((s["environment"], name))
+            out.append((s["environment"], name, s["tier"] or ""))
+    return out
+
+
+def open_alarm_counts(cid):
+    return {}
+
+
+@app.get("/api/clients/<cid>/usage")
+@need("viewer")
+def get_usage(cid):
+    get_client(cid)
+    lv = mon.latest(db(), cid)
+    counts = open_alarm_counts(cid)
+    return jsonify(hosts=[mon.usage_entry(env, host, lv.get(host), counts.get(host, 0))
+                          for env, host, _ in env_of_hosts(cid)])
+
+
+@app.get("/api/clients/<cid>/metrics")
+@need("viewer")
+def get_metrics(cid):
+    get_client(cid)
+    host, metric = str(request.args.get("host") or ""), str(request.args.get("metric") or "")
+    rng, mount = str(request.args.get("range") or "6h"), str(request.args.get("mount") or "")
+    if metric not in mon.METRICS:
+        return jsonify(error="metric must be cpu, mem, load or disk."), 400
+    if rng not in mon.RANGES:
+        return jsonify(error="range must be 1h, 6h, 24h, 7d or 30d."), 400
+    if host not in {h for _, h, _ in env_of_hosts(cid)}:
+        return jsonify(error="That host isn't in this client's inventory."), 404
+    if metric == "disk":
+        have = mon.mounts(db(), cid, host)
+        if mount and mount not in have:
+            return jsonify(error=f"No disk samples for {mount} on {host}."), 404
+        mount = mount or ("/u01" if "/u01" in have else (have[0] if have else "/u01"))
+    else:
+        mount = ""
+    step, points = mon.series(db(), cid, host, mon.METRICS[metric], rng, mount)
+    out = {"host": host, "metric": metric, "range": rng, "step_seconds": step, "points": points}
+    if metric == "disk":
+        out["mount"] = mount
+    return jsonify(out)
+
+
 # ---------------------------------------------------------------- connector API (called by connectors only)
 def denied(why):
     g.auth_error = why
@@ -4126,7 +4330,8 @@ def claim(con):
     c = db()
     now = time.time()
     j = c.execute("SELECT * FROM jobs WHERE client_id=? AND status='queued' AND expires_at>=? "
-                  "ORDER BY created_at LIMIT 1", (con["client_id"], now)).fetchone()
+                  "AND (for_connector IS NULL OR for_connector=?) ORDER BY created_at LIMIT 1",
+                  (con["client_id"], now, con["id"])).fetchone()
     if not j:
         return None
     r = c.execute("UPDATE jobs SET status='running', connector_id=?, claimed_at=? WHERE id=? AND status='queued'",
@@ -4248,6 +4453,9 @@ def main():
         print(f"Checking every domain's status every {STATUS_EVERY // 60} minutes (PEGASUS_STATUS_EVERY=0 turns it off)")
     threading.Thread(target=schedule_loop, daemon=True).start()
     threading.Thread(target=advisory_loop, daemon=True).start()
+    if MONITOR_EVERY:
+        threading.Thread(target=monitoring_loop, daemon=True).start()
+        print(f"Collecting host metrics every {MONITOR_EVERY} seconds (PEGASUS_MONITOR_EVERY=0 turns it off)")
     try:
         from waitress import serve
     except ImportError:
