@@ -35,6 +35,14 @@ CREATE TABLE IF NOT EXISTS metric_latest (client_id TEXT NOT NULL, host TEXT NOT
   mount TEXT NOT NULL DEFAULT '', t REAL NOT NULL, value REAL NOT NULL, source TEXT NOT NULL,
   PRIMARY KEY (client_id, host, metric, mount));
 CREATE TABLE IF NOT EXISTS locks (name TEXT PRIMARY KEY, owner TEXT NOT NULL, until REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS alarms (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, env TEXT,
+  host TEXT, metric TEXT, mount TEXT NOT NULL DEFAULT '', severity TEXT NOT NULL, title TEXT NOT NULL, value REAL,
+  threshold REAL, source TEXT NOT NULL, ext_id TEXT, dedupe TEXT NOT NULL, state TEXT NOT NULL,
+  first_seen REAL NOT NULL, last_seen REAL NOT NULL, cleared_at REAL, acked_by TEXT, acked_at REAL);
+CREATE INDEX IF NOT EXISTS alarms_client ON alarms (client_id, state, last_seen);
+CREATE UNIQUE INDEX IF NOT EXISTS alarms_open_once ON alarms (client_id, dedupe) WHERE state='open';
+CREATE TABLE IF NOT EXISTS alarm_rules (client_id TEXT PRIMARY KEY, rules TEXT NOT NULL, sla TEXT NOT NULL,
+  updated_by TEXT, updated_at REAL);
 """
 
 
@@ -193,3 +201,159 @@ def series(c, cid, host, metric, rng, mount="", now=None):
                          (cid, host, metric, mount, step, bucket(start, step))).fetchall()
     rnd = r1 if metric in PERCENT else (lambda v: round(v, 2))
     return step, [{"t": isoz(r["b"]), "avg": rnd(r["a"]), "max": rnd(r["m"])} for r in rows]
+
+
+# ---------------------------------------------------------------- alarm rules and SLA targets
+DEFAULT_RULES = [{"metric": "cpu", "warn": 85, "crit": None, "for_minutes": 10},
+                 {"metric": "mem", "warn": 90, "crit": None, "for_minutes": 10},
+                 {"metric": "disk", "warn": 85, "crit": 95, "for_minutes": 0}]
+DEFAULT_SLA = {"prod": 99.9, "nonprod": 99.0}
+RULE_METRICS = ("cpu", "mem", "disk")
+LABELS = {"cpu": "CPU", "mem": "Memory", "disk": "Disk"}
+CLEAR_MARGIN = 1.0          # an open alarm clears once the value is this far below its warning threshold
+
+
+def get_rules(c, cid):
+    r = c.execute("SELECT rules, sla FROM alarm_rules WHERE client_id=?", (cid,)).fetchone()
+    if not r:
+        return {"rules": [dict(x) for x in DEFAULT_RULES], "sla": dict(DEFAULT_SLA)}
+    import json
+    return {"rules": json.loads(r["rules"]), "sla": json.loads(r["sla"])}
+
+
+def _pct(v, what):
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 100:
+        raise ValueError(f"{what} must be a number between 0 and 100, or empty.")
+    return round(float(v), 1) if v != int(v) else int(v)
+
+
+def clean_rules(body):
+    """The body of PUT alarm-rules, checked. Every metric must be there once. Raises ValueError with a sentence."""
+    if not isinstance(body, dict) or not isinstance(body.get("rules"), list) or not isinstance(body.get("sla"), dict):
+        raise ValueError("Send rules (a list) and sla (prod and nonprod).")
+    rules = {}
+    for r in body["rules"]:
+        if not isinstance(r, dict) or r.get("metric") not in RULE_METRICS:
+            raise ValueError("Each rule needs a metric: cpu, mem or disk.")
+        m = r["metric"]
+        if m in rules:
+            raise ValueError(f"{LABELS[m]} is listed twice.")
+        warn, crit = _pct(r.get("warn"), f"{LABELS[m]} warning"), _pct(r.get("crit"), f"{LABELS[m]} critical")
+        if warn is not None and crit is not None and crit <= warn:
+            raise ValueError(f"{LABELS[m]}: the critical threshold must be above the warning one.")
+        fm = r.get("for_minutes", 0)
+        if isinstance(fm, bool) or not isinstance(fm, int) or not 0 <= fm <= 1440:
+            raise ValueError(f"{LABELS[m]}: for_minutes must be a whole number from 0 to 1440.")
+        rules[m] = {"metric": m, "warn": warn, "crit": crit, "for_minutes": fm}
+    missing = [LABELS[m] for m in RULE_METRICS if m not in rules]
+    if missing:
+        raise ValueError(f"Missing a rule for {', '.join(missing)}.")
+    sla = {}
+    for tier in ("prod", "nonprod"):
+        v = body["sla"].get(tier)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 50 <= v <= 100:
+            raise ValueError(f"The {tier} SLA must be a percentage between 50 and 100.")
+        sla[tier] = float(v)
+    return {"rules": [rules[m] for m in RULE_METRICS], "sla": sla}
+
+
+def put_rules(c, cid, clean, who, now=None):
+    import json
+    c.execute("INSERT INTO alarm_rules (client_id, rules, sla, updated_by, updated_at) VALUES (?,?,?,?,?) "
+              "ON CONFLICT(client_id) DO UPDATE SET rules=excluded.rules, sla=excluded.sla, "
+              "updated_by=excluded.updated_by, updated_at=excluded.updated_at",
+              (cid, json.dumps(clean["rules"]), json.dumps(clean["sla"]), who, now or time.time()))
+
+
+# ---------------------------------------------------------------- alarms: open, escalate, clear
+def alarm_view(r):
+    return {"id": r["id"], "severity": r["severity"], "title": r["title"], "env": r["env"], "host": r["host"],
+            "metric": r["metric"], "value": r1(r["value"]), "threshold": r["threshold"], "source": r["source"],
+            "state": r["state"], "first_seen": isoz(r["first_seen"]), "last_seen": isoz(r["last_seen"]),
+            "cleared_at": isoz(r["cleared_at"]), "acked_by": r["acked_by"], "acked_at": isoz(r["acked_at"])}
+
+
+def _held(c, cid, host, metric, mount, threshold, minutes, now):
+    """True if every sample of the last `minutes` is at or above threshold, and there are samples going back that
+    far (a host that only just started reporting hasn't been high for ten minutes yet)."""
+    window = minutes * 60
+    r = c.execute("SELECT MIN(value) v, MIN(t) first FROM metric_samples WHERE client_id=? AND host=? AND metric=? "
+                  "AND mount=? AND t>=? AND t<=?", (cid, host, metric, mount, now - window - 45, now + 1)).fetchone()
+    return r["v"] is not None and r["v"] >= threshold and r["first"] <= now - window + 75
+
+
+def level(c, cid, host, metric, mount, value, rule, now):
+    """(severity, threshold) the value is at under the rule, or (None, None)."""
+    for sev, key in (("critical", "crit"), ("warning", "warn")):
+        th = rule.get(key)
+        if th is None or value < th:
+            continue
+        if rule.get("for_minutes") and not _held(c, cid, host, metric, mount, th, rule["for_minutes"], now):
+            continue
+        return sev, th
+    return None, None
+
+
+def title_for(metric, mount, value):
+    return f"{LABELS.get(metric, metric)}{' ' + mount if mount else ''} at {value:.0f}%"
+
+
+def upsert_alarm(c, cid, dedupe, now, **f):
+    """Open an alarm, or update the open one with this dedupe key. Returns ("opened" | "escalated" | "updated", id)."""
+    r = c.execute("SELECT * FROM alarms WHERE client_id=? AND dedupe=? AND state='open'", (cid, dedupe)).fetchone()
+    if r:
+        c.execute("UPDATE alarms SET severity=?, title=?, value=?, threshold=?, last_seen=?, env=COALESCE(?, env) "
+                  "WHERE id=?", (f["severity"], f["title"], f.get("value"), f.get("threshold"), now, f.get("env"),
+                                 r["id"]))
+        up = r["severity"] == "warning" and f["severity"] == "critical"
+        return ("escalated" if up else "updated"), r["id"]
+    cur = c.execute("INSERT INTO alarms (client_id, env, host, metric, mount, severity, title, value, threshold, source, "
+                    "ext_id, dedupe, state, first_seen, last_seen) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'open',?,?)",
+                    (cid, f.get("env"), f.get("host"), f.get("metric"), f.get("mount") or "", f["severity"], f["title"],
+                     f.get("value"), f.get("threshold"), f["source"], f.get("ext_id"), dedupe, now, now))
+    return "opened", cur.lastrowid
+
+
+def clear_alarm(c, alarm_id, now):
+    c.execute("UPDATE alarms SET state='cleared', cleared_at=?, last_seen=? WHERE id=? AND state='open'",
+              (now, now, alarm_id))
+
+
+def evaluate(c, cid, by_host, envs, rules, now):
+    """Check this round's samples against the rules: open, escalate, keep or clear one alarm per host, metric and
+    mount. by_host: {host: [(metric, mount, value, source)]}; envs: {host: env}. Returns [(event, alarm id)] for the
+    alarms opened or escalated (the ones worth an email)."""
+    rule_of = {r["metric"]: r for r in rules}
+    events = []
+    for host, values in by_host.items():
+        seen = set()
+        for metric, mount, value, _src in values:
+            rule = rule_of.get(metric)
+            if not rule:
+                continue
+            key = f"pegasus|{host}|{metric}|{mount}"
+            seen.add(key)
+            sev, th = level(c, cid, host, metric, mount, value, rule, now)
+            if sev:
+                ev, aid = upsert_alarm(c, cid, key, now, severity=sev, title=title_for(metric, mount, value),
+                                       value=value, threshold=th, env=envs.get(host), host=host, metric=metric,
+                                       mount=mount, source="pegasus")
+                if ev in ("opened", "escalated"):
+                    events.append((ev, aid))
+                continue
+            r = c.execute("SELECT * FROM alarms WHERE client_id=? AND dedupe=? AND state='open'", (cid, key)).fetchone()
+            if not r:
+                continue
+            if rule.get("warn") is not None and value >= rule["warn"] - CLEAR_MARGIN:
+                c.execute("UPDATE alarms SET value=?, last_seen=?, title=? WHERE id=?",          # not clearly down yet
+                          (value, now, title_for(metric, mount, value), r["id"]))
+            else:
+                clear_alarm(c, r["id"], now)
+        # a mount no longer reported on a host that did report this round: its disk alarm clears
+        for r in c.execute("SELECT id, dedupe FROM alarms WHERE client_id=? AND host=? AND source='pegasus' AND "
+                           "state='open' AND metric='disk'", (cid, host)).fetchall():
+            if r["dedupe"] not in seen and any(m == "disk" for m, _, _, _ in values):
+                clear_alarm(c, r["id"], now)
+    return events
