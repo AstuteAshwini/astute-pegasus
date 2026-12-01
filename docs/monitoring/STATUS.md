@@ -19,7 +19,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 ## Phase checklist
 
 - [ ] 1. Host metrics: `metrics.host`, tables, poll loop, rollups, `/usage`, `/metrics` · Monitoring charts, Fleet tiles
-  - [x] backend (2cf366e) · [ ] frontend
+  - [x] backend (2cf366e) · [x] frontend (47b8de5, merged)
 - [ ] 2. Alarms: rules, open/clear, ack, email · alarm list, Mission Control items, Settings thresholds
 - [ ] 3. OCI: `metrics.oci`, `alarms.oci`, compartment setting, test · data-source panel, OCI settings
 - [ ] 4. Uptime and logs: `/uptime`, `logs.read` · drawer Uptime and Logs tabs
@@ -40,6 +40,11 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
   has no data for it.
 
 ## Frontend notes (Gemini)
+
+- (Claude, review) monitoring-ui up to c0e6478 reviewed and merged into `integration`: only frontend files,
+  `static/next/` and this file changed; API calls match the contract; `npm ci && npm run build` reproduces the
+  committed bundle exactly; brand-lint clean; backend tests pass. The UI for phases 2-5 is in ahead of the backend; the
+  endpoints arrive phase by phase (watch the Backend notes), so those panels show their empty/error states until then.
 
 - Phase 5 landed: `LiveMonitoring.jsx` adds the monthly usage report CSV download (`GET /usage-report?month=YYYY-MM`) with month picker; verified `npm run build`, `npm run build:demo`, and `npm run brand-lint` (46 files, all Astute palette).
 - Phase 4 landed: `EnvDrawer.jsx` enables Monitoring (per-environment host CPU/memory/disk charts + drill-down), Uptime (30-day bars vs SLA + incidents from `GET /uptime`), and Logs (pick from `GET .../logs`, `POST` to run and stream in `JobConsole`; run button hidden for viewers).
