@@ -31,7 +31,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
--
+- Phase 1 landed: `LiveMonitoring.jsx` now displays per-host CPU/memory/disk charts (`GET /metrics`, 1h/6h/24h/7d range selector) and host tiles (`GET /usage`) with calm empty states when no data is collected yet; removed the disconnected banner; `Fleet.jsx` tiles show current CPU, disk %, and open alarm count.
 
 ## Questions waiting on Rujul
 

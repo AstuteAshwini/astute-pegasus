@@ -67,6 +67,22 @@ export default function Fleet() {
   const one = scope !== "all" ? shown[0] : null;
   const scopeEnvs = shown.flatMap((c) => c.envs);
   const counts = ["running", "stopped", "unknown"].map((s) => [s, scopeEnvs.filter((e) => e.state === s).length]);
+  const [usageByClient, setUsageByClient] = useState({});
+  const shownIds = shown.map((c) => c.id).join();
+  useEffect(() => {
+    if (!live || !shown.length) return;
+    let stop = false;
+    Promise.all(
+      shown.map((c) =>
+        apiGet(`/api/clients/${c.id}/usage`)
+          .then((d) => [c.id, d?.hosts || []])
+          .catch(() => [c.id, []])
+      )
+    ).then((pairs) => {
+      if (!stop) setUsageByClient(Object.fromEntries(pairs));
+    });
+    return () => { stop = true; };
+  }, [live, shownIds]);
 
   // Live: queue the job on the control plane and open its console. Demo: play the sample output.
   const startJob = async (clientId, e, j, confirmed) => {
@@ -137,7 +153,7 @@ export default function Fleet() {
                 </div>
               )}
               {envs.length
-                ? <EnvCarousel envs={envs} client={c} pending={pending} onOpen={(e) => openEnv(c, e)} onAction={(e, a) => action(c, e, a)} />
+                ? <EnvCarousel envs={envs} client={c} pending={pending} usageHosts={usageByClient[c.id] || []} onOpen={(e) => openEnv(c, e)} onAction={(e, a) => action(c, e, a)} />
                 : <div className="rounded-2xl border border-dashed border-fg/15 px-5 py-8 text-center text-[13px] text-muted/80">{c.envs.length ? "No environments match this filter." : "No environments yet. Use Add servers in the current app to scan servers through the connector."}</div>}
             </motion.section>
           );
@@ -403,7 +419,7 @@ function ClientHeader({ c, onOpen }) {
 }
 
 // ── Carousel of large environment tiles (2–3 per row, scroll left/right) ────────────────────────
-function EnvCarousel({ envs, client, pending, onOpen, onAction }) {
+function EnvCarousel({ envs, client, pending, usageHosts = [], onOpen, onAction }) {
   const ref = useRef(null);
   const [st, setSt] = useState({ first: 0, per: 3, left: false, right: true });
   const measure = () => {
@@ -421,7 +437,7 @@ function EnvCarousel({ envs, client, pending, onOpen, onAction }) {
       <div ref={ref} onScroll={measure} className="flex snap-x snap-mandatory gap-4 overflow-x-auto scroll-smooth pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {envs.map((e, i) => (
           <div key={e.id} className="w-full shrink-0 snap-start @3xl:w-[calc((100%-16px)/2)] @5xl:w-[calc((100%-32px)/3)]">
-            <EnvTile e={e} client={client} i={i} pending={pending.some((p) => p.client === client.name && p.env === e.name)} onOpen={() => onOpen(e)} onAction={(a) => onAction(e, a)} />
+            <EnvTile e={e} client={client} i={i} pending={pending.some((p) => p.client === client.name && p.env === e.name)} usageHosts={usageHosts} onOpen={() => onOpen(e)} onAction={(a) => onAction(e, a)} />
           </div>
         ))}
       </div>
@@ -457,12 +473,30 @@ const TILE_ACTIONS = [
   { id: "start", label: "Start all", icon: Play }, { id: "stop", label: "Stop all", icon: Square, danger: true },
   { id: "clearcache", label: "Clear cache", icon: Eraser }, { id: "ping", label: "Test connection", icon: Cable },
 ];
-function EnvTile({ e, client, i, pending, onOpen, onAction }) {
+function EnvTile({ e, client, i, pending, usageHosts = [], onOpen, onAction }) {
   const x = useMemo(() => envExtras(e), [e.id]);
   const [menu, setMenu] = useState(false);
   const [copied, setCopied] = useState(false);
   const shownServers = x.servers.slice(0, 4);
   const met = x.uptime == null || x.uptime >= x.sla;
+  const hostUsage = useMemo(() => {
+    const m = new Map();
+    for (const h of usageHosts) {
+      if (!h.env || h.env === e.name) m.set(h.host, h);
+    }
+    return m;
+  }, [usageHosts, e.name]);
+  const openAlarms = useMemo(() => {
+    if (!x.live) return x.alerts.length;
+    const seen = new Set();
+    let n = 0;
+    for (const s of x.servers) {
+      if (seen.has(s.host)) continue;
+      seen.add(s.host);
+      n += hostUsage.get(s.host)?.alarms_open || 0;
+    }
+    return n;
+  }, [x.live, x.alerts.length, x.servers, hostUsage]);
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease, delay: i * 0.04 }}
       role="button" tabIndex={0} onClick={onOpen} onKeyDown={(ev) => ev.key === "Enter" && onOpen()}
@@ -525,13 +559,22 @@ function EnvTile({ e, client, i, pending, onOpen, onAction }) {
         <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted/70">Servers</div>
         <div className="divide-y divide-fg/[0.06] rounded-xl border border-fg/[0.08] bg-well day:bg-white">
           {shownServers.map((s) => {
-            const cpu = s.cpu ? Math.round(s.cpu[s.cpu.length - 1]) : null;
+            const u = x.live ? hostUsage.get(s.host) : null;
+            const d0 = u?.disk?.find((d) => d.mount === "/u01") || u?.disk?.[0];
+            const liveCpu = u?.cpu != null ? Math.round(u.cpu) : null;
+            const liveDisk = d0?.used_pct != null ? Math.round(d0.used_pct) : null;
+            const demoCpu = s.cpu ? Math.round(s.cpu[s.cpu.length - 1]) : null;
+            const cpu = x.live ? liveCpu : demoCpu;
+            const hot = (cpu != null && cpu >= 85) || (liveDisk != null && liveDisk >= 85);
+            const liveMetricText = liveCpu != null || liveDisk != null
+              ? [liveCpu != null ? `${liveCpu}% CPU` : null, liveDisk != null ? `${liveDisk}% ${d0.mount}` : null].filter(Boolean).join(" · ")
+              : (s.domain || "–");
             return (
               <div key={s.key || s.host} className="flex items-center gap-2 px-2.5 py-1.5 text-[11.5px]">
                 <StateDot state={s.state} size={6} />
                 <span className="truncate font-mono text-fg">{s.host}</span>
                 <span className="truncate text-muted/70">{ROLE_LABEL[s.role]}</span>
-                <span className={cx("ml-auto tabular", cpu >= 85 ? "font-semibold text-risk day:text-navy" : "text-muted")}>{x.live ? (s.domain || "") : s.state === "running" ? `${cpu}% CPU` : "–"}</span>
+                <span className={cx("ml-auto tabular", hot ? "font-semibold text-risk day:text-navy" : "text-muted")}>{x.live ? liveMetricText : s.state === "running" ? `${cpu}% CPU` : "–"}</span>
               </div>
             );
           })}
@@ -542,8 +585,12 @@ function EnvTile({ e, client, i, pending, onOpen, onAction }) {
       {/* alerts + tasks */}
       <div className="mt-3.5 grid grid-cols-2 gap-3">
         <div>
-          <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted/70"><CircleAlert className="size-3" />Alerts {x.alerts.length > 0 && <span className="rounded-full bg-orange px-1.5 text-[10px] text-navy">{x.alerts.length}</span>}</div>
-          {x.alerts.length ? x.alerts.slice(0, 2).map((a) => (
+          <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted/70"><CircleAlert className="size-3" />Alerts {openAlarms > 0 && <span className="rounded-full bg-orange px-1.5 text-[10px] text-navy">{openAlarms}</span>}</div>
+          {x.live ? (
+            openAlarms > 0 ? (
+              <div className="flex items-start gap-1.5 text-[11.5px] leading-[15px] text-fg"><span className="mt-1 size-1.5 shrink-0 rounded-full bg-orange" />{openAlarms} open alarm{openAlarms === 1 ? "" : "s"}</div>
+            ) : <div className="text-[11.5px] text-muted/70">None</div>
+          ) : x.alerts.length ? x.alerts.slice(0, 2).map((a) => (
             <div key={a.text} className="flex items-start gap-1.5 text-[11.5px] leading-[15px] text-fg"><span className={cx("mt-1 size-1.5 shrink-0 rounded-full", a.sev === "critical" ? "bg-orange" : a.sev === "warning" ? "bg-apricot" : "bg-silver")} />{a.text}</div>
           )) : <div className="text-[11.5px] text-muted/70">None</div>}
         </div>

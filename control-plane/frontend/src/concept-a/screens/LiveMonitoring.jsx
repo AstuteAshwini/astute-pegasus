@@ -1,20 +1,22 @@
-// Monitoring on live data: what the control plane actually watches today, per customer.
-//   domain states       GET /api/clients/<cid>/states (polled by the app; checked automatically every 10 min)
-//   connector health    GET /api/clients/<cid> (heartbeat, certificate)
-//   TLS certificates    GET/PUT /api/clients/<cid>/certs, POST /api/clients/<cid>/certs/check
-//   failed jobs         recent jobs from GET /api/clients/<cid>
-// Metrics and alarms from OCI Monitoring aren't in the control plane yet, so this screen says so instead of
-// showing made-up charts.
-import { useEffect, useState } from "react";
-import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History } from "lucide-react";
+// Monitoring on live data: host metrics (CPU, memory, disk), domain states, connector health,
+// TLS certificates, and recent failed jobs per customer.
+import { useEffect, useMemo, useState } from "react";
+import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
-import { Panel, PanelHead, Button, Pill, PageHeader, Drawer, Field, inputCls, StateDot, TierTag } from "../kit.jsx";
-import { post, put } from "../../api/client.js";
+import { Panel, PanelHead, Button, Pill, PageHeader, Drawer, Field, inputCls, StateDot, TierTag, Segmented } from "../kit.jsx";
+import { get, post, put } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
 import JobConsole from "../parts/JobConsole.jsx";
-import { useClient, useGet, useNotice, Loading, NoClient, Banner, fmtTime } from "../liveKit.jsx";
+import { MetricChart } from "../parts/MetricChart.jsx";
+import { useClient, useGet, useNotice, Loading, EmptyBox, NoClient, Banner, fmtTime } from "../liveKit.jsx";
 
 const STATE = { running: "Running", stopped: "Stopped", unknown: "Unknown", unreachable: "Unreachable", partial: "Partly running" };
+const RANGES = ["1h", "6h", "24h", "7d"];
+const METRICS = [
+  { value: "cpu", label: "CPU" },
+  { value: "mem", label: "Memory" },
+  { value: "disk", label: "Disk" },
+];
 
 export default function LiveMonitoring() {
   const { client, loading } = useClient();
@@ -26,9 +28,60 @@ function ClientMonitoring({ client }) {
   const cid = client.id;
   const { checkAll } = useLive();
   const certs = useGet(`/api/clients/${cid}/certs`, { every: 30000 });
+  const [usage, setUsage] = useState(null);
+  const [usageLoading, setUsageLoading] = useState(true);
+  const [range, setRange] = useState("6h");
+  const [metric, setMetric] = useState("cpu");
+  const [selectedHost, setSelectedHost] = useState(null);
+  const [mount, setMount] = useState("/u01");
+  const [series, setSeries] = useState(null);
+  const [seriesLoading, setSeriesLoading] = useState(false);
+
   const { run, view } = useNotice();
   const [job, setJob] = useState(null);
   const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    let stop = false;
+    const loadUsage = async () => {
+      try {
+        const d = await get(`/api/clients/${cid}/usage`);
+        if (!stop) setUsage(d);
+      } catch {
+        // Endpoint may not be deployed yet (404) or no data collected yet.
+        if (!stop) setUsage(null);
+      } finally {
+        if (!stop) setUsageLoading(false);
+      }
+    };
+    setUsageLoading(true);
+    loadUsage();
+    const id = setInterval(loadUsage, 30000);
+    return () => { stop = true; clearInterval(id); };
+  }, [cid]);
+
+  const hosts = usage?.hosts || [];
+  const activeHost = useMemo(() => {
+    if (!hosts.length) return null;
+    return hosts.find((h) => h.host === selectedHost) || hosts[0];
+  }, [hosts, selectedHost]);
+
+  const availableMounts = activeHost?.disk?.map((d) => d.mount) || [];
+  const activeMount = availableMounts.includes(mount) ? mount : (availableMounts[0] || "/u01");
+
+  useEffect(() => {
+    if (!activeHost?.host) { setSeries(null); return; }
+    let stop = false;
+    setSeriesLoading(true);
+    const qs = new URLSearchParams({ host: activeHost.host, metric, range });
+    if (metric === "disk" && activeMount) qs.set("mount", activeMount);
+    get(`/api/clients/${cid}/metrics?${qs}`)
+      .then((d) => { if (!stop) setSeries(d); })
+      .catch(() => { if (!stop) setSeries(null); })
+      .finally(() => { if (!stop) setSeriesLoading(false); });
+    return () => { stop = true; };
+  }, [cid, activeHost?.host, metric, range, activeMount]);
+
   const domains = client.envs.flatMap((e) => e.servers.map((s) => ({ ...s, env: e.name, tier: e.tier })));
   const notRunning = domains.filter((d) => d.state !== "running");
   const failed = (client.jobs || []).filter((j) => ["failed", "expired"].includes(j.status)).slice(0, 8);
@@ -38,12 +91,20 @@ function ClientMonitoring({ client }) {
   const certRows = c?.certs || [];
   const certBad = certRows.filter((x) => x.error || (x.days_left != null && x.days_left <= warnDays));
 
+  const currentMetricVal = activeHost
+    ? (metric === "cpu" ? activeHost.cpu : metric === "mem" ? activeHost.mem : activeHost.disk?.find((d) => d.mount === activeMount)?.used_pct ?? null)
+    : null;
+
   return (
     <div className="@container">
-      <PageHeader eyebrow={<><Activity className="size-3.5" />Monitoring · {client.name}</>} title="What Pegasus watches"
-        sub="Domain availability, the connector, and the TLS certificates of the client's sites. Everything here comes from the connector."
-        actions={<Button icon={RefreshCw} onClick={() => run(async () => checkAll(cid), "Checking every domain now. States update as the connector reports back.")}>Check domains now</Button>} />
-      <Banner tone="warn">Metrics and alarms from OCI Monitoring (CPU, memory, disk, uptime) aren't connected to Pegasus yet, so they aren't shown here.</Banner>
+      <PageHeader eyebrow={<><Activity className="size-3.5" />Monitoring · {client.name}</>} title="Every instance, one view"
+        sub="Host metrics, domain availability, the connector, and TLS certificates."
+        actions={
+          <>
+            <Segmented layoutId="mon-range" ariaLabel="Metric time range" value={range} onChange={setRange} options={RANGES} />
+            <Button icon={RefreshCw} onClick={() => run(async () => checkAll(cid), "Checking every domain now. States update as the connector reports back.")}>Check domains now</Button>
+          </>
+        } />
       {certs.error && <Banner tone="error">{certs.error}</Banner>}
       {view}
 
@@ -54,25 +115,72 @@ function ClientMonitoring({ client }) {
         <Stat icon={History} label="Failed jobs" value={String(failed.length)} bad={failed.length > 0} foot="among the latest 25" />
       </div>
 
+      {/* Host metrics chart & tiles */}
+      <div className="mb-5 space-y-4">
+        <Panel>
+          <PanelHead icon={Gauge}
+            title={activeHost ? <span>{metric === "cpu" ? "CPU" : metric === "mem" ? "Memory" : "Disk"} <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span> : "Host metrics"}
+            meta={activeHost ? `${activeHost.env} · via ${activeHost.source === "oci" ? "OCI Monitoring" : "SSH"} · sampled ${ago(activeHost.sampled_at)}` : "CPU, memory and disk"}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                {currentMetricVal != null && (
+                  <Pill tone={currentMetricVal >= 85 ? "orange" : "teal"}>{currentMetricVal.toFixed(1)}%</Pill>
+                )}
+                {metric === "disk" && availableMounts.length > 1 && (
+                  <select aria-label="Disk mount" value={activeMount} onChange={(e) => setMount(e.target.value)}
+                    className={cx(inputCls, "h-8 w-auto min-w-[90px] font-mono text-[12px]")}>
+                    {availableMounts.map((m) => <option key={m} value={m} className="bg-raised">{m}</option>)}
+                  </select>
+                )}
+                <Segmented size="sm" layoutId="mon-metric" ariaLabel="Metric type" value={metric} onChange={setMetric} options={METRICS} />
+              </div>
+            } />
+          {usageLoading && !hosts.length ? (
+            <Loading text="Loading host metrics…" />
+          ) : !hosts.length ? (
+            <div className="px-5 pb-5"><EmptyBox>No data collected yet.</EmptyBox></div>
+          ) : (
+            <MetricChart
+              points={series?.points || []}
+              stepSeconds={series?.step_seconds || 300}
+              range={range}
+              threshold={metric === "mem" ? 90 : 85}
+              loading={seriesLoading}
+              emptyText="No data collected yet for this range."
+            />
+          )}
+        </Panel>
+
+        {hosts.length > 0 && (
+          <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
+            {hosts.map((h) => (
+              <HostTile key={`${h.env}|${h.host}`} h={h} selected={activeHost?.host === h.host} onSelect={() => setSelectedHost(h.host)} />
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="grid grid-cols-1 gap-5 @6xl:grid-cols-12">
         <div className="space-y-5 @6xl:col-span-7">
           <Panel>
             <PanelHead icon={Server} title="Domain availability" meta="Checked automatically every 10 minutes" />
-            <table className="w-full text-[12.5px]">
-              <thead className="border-y border-fg/[0.06] bg-fg/[0.02] text-left text-[11px] uppercase tracking-[0.1em] text-muted/70"><tr>{["Environment", "Domain", "Server", "State", "Checked"].map((h) => <th key={h} className="px-4 py-2 font-medium">{h}</th>)}</tr></thead>
-              <tbody>
-                {[...notRunning, ...domains.filter((d) => d.state === "running")].map((d) => (
-                  <tr key={`${d.env}|${d.key}`} className="border-b border-fg/[0.05] last:border-0">
-                    <td className="px-4 py-2"><span className="flex items-center gap-2 text-fg">{d.env}<TierTag tier={d.tier} /></span></td>
-                    <td className="px-4 py-2 text-fg">{d.domain} <span className="text-[11px] text-muted">{d.role}</span></td>
-                    <td className="px-4 py-2 font-mono text-[11.5px] text-muted">{d.host}</td>
-                    <td className="px-4 py-2"><span className="flex items-center gap-1.5"><StateDot state={d.state} size={7} />{STATE[d.state] || d.state}</span></td>
-                    <td className="px-4 py-2 text-muted/80">{d.checked}</td>
-                  </tr>
-                ))}
-                {!domains.length && <tr><td colSpan={5} className="px-4 py-6 text-center text-muted/80">No servers yet.</td></tr>}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[12.5px]">
+                <thead className="border-y border-fg/[0.06] bg-fg/[0.02] text-left text-[11px] uppercase tracking-[0.1em] text-muted/70"><tr>{["Environment", "Domain", "Server", "State", "Checked"].map((h) => <th key={h} className="px-4 py-2 font-medium">{h}</th>)}</tr></thead>
+                <tbody>
+                  {[...notRunning, ...domains.filter((d) => d.state === "running")].map((d) => (
+                    <tr key={`${d.env}|${d.key}`} className="border-b border-fg/[0.05] last:border-0">
+                      <td className="px-4 py-2"><span className="flex items-center gap-2 text-fg">{d.env}<TierTag tier={d.tier} /></span></td>
+                      <td className="px-4 py-2 text-fg">{d.domain} <span className="text-[11px] text-muted">{d.role}</span></td>
+                      <td className="px-4 py-2 font-mono text-[11.5px] text-muted">{d.host}</td>
+                      <td className="px-4 py-2"><span className="flex items-center gap-1.5"><StateDot state={d.state} size={7} />{STATE[d.state] || d.state}</span></td>
+                      <td className="px-4 py-2 text-muted/80">{d.checked}</td>
+                    </tr>
+                  ))}
+                  {!domains.length && <tr><td colSpan={5} className="px-4 py-6 text-center text-muted/80">No servers yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </Panel>
 
           <Panel>
@@ -129,6 +237,53 @@ function ClientMonitoring({ client }) {
       <CertAddresses open={editing} onClose={() => setEditing(false)} cid={cid} data={c} onSaved={() => { setEditing(false); certs.reload(); }} run={run} />
       <JobConsole job={job} onClose={() => setJob(null)} />
     </div>
+  );
+}
+
+function HostTile({ h, selected, onSelect }) {
+  const hot = (h.alarms_open || 0) > 0 || (h.cpu != null && h.cpu >= 85) || (h.disk || []).some((d) => d.used_pct >= 85);
+  return (
+    <button type="button" onClick={onSelect} aria-pressed={selected}
+      className={cx(
+        "rounded-2xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        selected ? "border-accent bg-accent/[0.06]" : hot ? "border-orange/35 bg-orange/[0.04] hover:border-orange/60" : "border-fg/[0.08] bg-surface hover:border-teal/50",
+      )}>
+      <div className="flex items-center gap-2">
+        <span className="truncate font-mono text-[12.5px] font-medium text-fg">{h.host}</span>
+        {h.alarms_open > 0 && <Pill tone="orange">{h.alarms_open} alarm{h.alarms_open === 1 ? "" : "s"}</Pill>}
+        <span className="ml-auto rounded border border-fg/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted">{h.source || "ssh"}</span>
+      </div>
+      <div className="mt-0.5 text-[11px] text-muted/75">{h.env} · {h.sampled_at ? ago(h.sampled_at) : "no sample"}</div>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <div>
+          <div className="text-[10.5px] uppercase tracking-wider text-muted/70">CPU</div>
+          <div className={cx("font-display text-[17px] font-bold tabular", h.cpu != null && h.cpu >= 85 ? "text-risk" : "text-fg")}>{h.cpu != null ? `${h.cpu.toFixed(1)}%` : "–"}</div>
+        </div>
+        <div>
+          <div className="text-[10.5px] uppercase tracking-wider text-muted/70">Memory</div>
+          <div className={cx("font-display text-[17px] font-bold tabular", h.mem != null && h.mem >= 90 ? "text-risk" : "text-fg")}>{h.mem != null ? `${h.mem.toFixed(1)}%` : "–"}</div>
+        </div>
+        <div>
+          <div className="text-[10.5px] uppercase tracking-wider text-muted/70">Load 1m</div>
+          <div className="font-display text-[17px] font-bold tabular text-fg">{h.load1 != null ? h.load1.toFixed(2) : "–"}</div>
+        </div>
+      </div>
+      {(h.disk || []).length > 0 && (
+        <div className="mt-3 space-y-1.5">
+          {h.disk.slice(0, 3).map((d) => (
+            <div key={d.mount}>
+              <div className="mb-1 flex justify-between text-[11px]">
+                <span className="font-mono text-muted/80">{d.mount}</span>
+                <span className={cx("tabular", d.used_pct >= 85 ? "font-semibold text-risk" : "text-muted")}>{d.used_pct != null ? `${d.used_pct.toFixed(1)}%` : "–"}</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-fg/[0.06]">
+                <div className={cx("h-full rounded-full transition-all", d.used_pct >= 85 ? "bg-orange" : "bg-teal")} style={{ width: `${Math.min(100, Math.max(0, d.used_pct || 0))}%` }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </button>
   );
 }
 
