@@ -3,6 +3,8 @@
   metrics.host   CPU, memory, load, disk I/O and disk use of one server, read over SSH from /proc and df
   metrics.oci    the compartment's instance metrics from the OCI Monitoring API (namespace oci_computeagent)
   alarms.oci     the compartment's OCI alarms that are FIRING
+  logs.read      the last lines of one PeopleSoft log from a fixed list (APPSRV, TUXLOG, SCHDLR, PIA), under
+                 PS_CFG_HOME only
 
 The OCI operations run inside the client's tenancy and sign in as the connector's own instance (an instance
 principal: no keys stored anywhere). They need the `oci` Python SDK, installed by `install.sh --oci`; without it they
@@ -23,7 +25,30 @@ import requests
 
 from .operations import OperationError, check_target
 
-HANDLED = ("metrics.host", "metrics.oci", "alarms.oci")
+HANDLED = ("metrics.host", "metrics.oci", "alarms.oci", "logs.read")
+SAFE_DOMAIN = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+# the only logs logs.read reads: id -> (server role, folder under PS_CFG_HOME, file pattern). {d} is the domain.
+LOGS = {
+    "appsrv": ("app", "appserv/{d}/LOGS", "APPSRV_*.LOG"),
+    "tuxlog": ("app", "appserv/{d}/LOGS", "TUXLOG.*"),
+    "prcs": ("prcs", "appserv/prcs/{d}/LOGS", "SCHDLR_*.LOG"),
+    "web": ("web", "webserv/{d}/servers/*/logs", "PIA_weblogic.log"),
+    "webout": ("web", "webserv/{d}/servers/*/logs", "PIA_stdout.log"),
+}
+MAX_LINES = 1000
+MAX_BYTES = 192 * 1024      # fits in one output event
+LOG_SCRIPT = r'''
+fail() { echo "LOG|error|$1"; exit 3; }
+[ -n "$PS_CFG_HOME" ] || fail "PS_CFG_HOME isn't set for $(id -un)"
+CFG=$(cd "$PS_CFG_HOME" 2>/dev/null && pwd -P) || fail "PS_CFG_HOME ($PS_CFG_HOME) isn't a folder"
+F=$(ls -1t -- "$CFG"/$SUB/$PAT 2>/dev/null | head -1)
+[ -n "$F" ] || fail "no $PAT under $CFG/$SUB (as $(id -un))"
+R=$(readlink -f -- "$F")
+case "$R" in "$CFG"/*) ;; *) fail "$F points outside PS_CFG_HOME, so it wasn't read" ;; esac
+[ -f "$R" ] && [ -r "$R" ] || fail "$R isn't a readable file"
+echo "LOG|file|$R|$(stat -c %s -- "$R")|$(date -u -r "$R" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+tail -n "$LINES" -- "$R" | tail -c "$BYTES"
+'''
 OCID = re.compile(r"^ocid1\.(compartment|tenancy)\.oc\d+\.[A-Za-z0-9\-]*\.[A-Za-z0-9]{1,100}$")
 OCI_API = "/20180401"
 OCI_METRICS = {                     # OCI metric -> (query, our name, part of io)
@@ -67,6 +92,22 @@ true
 
 
 def validate(op, step, ssh_user):
+    if op == "logs.read":
+        t = check_target(step.get("target"))
+        kind = str(step.get("log") or "")
+        if kind not in LOGS:
+            raise OperationError("log must be one of " + ", ".join(sorted(LOGS)))
+        role, sub, pat = LOGS[kind]
+        if t["role"] != role:
+            raise OperationError(f"the {kind} log is on {role} servers, not {t['role'] or 'this one'}")
+        if not SAFE_DOMAIN.match(t["domain"] or "") or ".." in t["domain"]:
+            raise OperationError("reading a log needs the server's domain name")
+        try:
+            lines = int(step.get("lines") or 200)
+        except (TypeError, ValueError):
+            raise OperationError("lines must be a number") from None
+        return {"t": t, "log": kind, "lines": max(1, min(lines, MAX_LINES)), "sub": sub.format(d=t["domain"]),
+                "pat": pat}
     if op in ("metrics.oci", "alarms.oci"):
         comp = str(step.get("compartment_id") or "")
         if not OCID.match(comp):
@@ -344,7 +385,40 @@ def run_oci_alarms(c, ctx, out):
     return 0, {"compartment_id": comp, "alarms": clean}
 
 
+# ---------------------------------------------------------------- logs
+def log_script(c):
+    head = (f"SUB={shlex.quote(c['sub'])}\nPAT={shlex.quote(c['pat'])}\nLINES={int(c['lines'])}\n"
+            f"BYTES={MAX_BYTES}\n")
+    t = c["t"]
+    if t["env_script"]:
+        head = f". {shlex.quote(t['env_script'])} >/dev/null 2>&1\n" + head
+    return head + LOG_SCRIPT
+
+
+def run_logs(c, ctx, out):
+    t = c["t"]
+    wrapper = "bash -l -s"
+    if t["os_user"] and t["os_user"] != ctx.runner.user:
+        wrapper = f"sudo -n -iu {shlex.quote(t['os_user'])} bash -l -s"
+    code, text = ctx.sh(t, wrapper, stdin=log_script(c), timeout=120)
+    first, _, body = text.partition("\n")
+    p = first.strip().split("|")
+    if p[0] != "LOG" or len(p) < 3 or p[1] != "file":
+        why = p[2] if p[0] == "LOG" and len(p) > 2 else (first.strip() or "no answer")[:300]
+        out(f"Couldn't read the {c['log']} log on {t['host']}: {why}\n")
+        return 1, {"error": why}
+    path, size, mtime = p[2], int(p[3]) if len(p) > 3 and p[3].isdigit() else None, p[4] if len(p) > 4 else ""
+    if len(body.encode()) > MAX_BYTES:
+        body = body.encode()[-MAX_BYTES:].decode("utf-8", "replace")
+    n = body.count("\n")
+    out(f"== {path} on {t['host']} (last {n} lines; file changed {mtime or 'unknown'}) ==\n")
+    out(body if body.endswith("\n") or not body else body + "\n")
+    return 0, {"file": path, "size": size, "lines": n, "modified": mtime}
+
+
 def run(op, c, ctx, out):
+    if op == "logs.read":
+        return run_logs(c, ctx, out)
     if op == "metrics.host":
         return run_host(c, ctx, out)
     if op == "metrics.oci":

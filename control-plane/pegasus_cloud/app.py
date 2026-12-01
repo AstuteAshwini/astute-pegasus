@@ -1379,7 +1379,7 @@ def plan_steps(servers, action):
 
 # what each action needs from the connector, for actions newer connectors added
 NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0",
-                 "metrics": "0.10.0", "oci": "0.11.0"}
+                 "metrics": "0.10.0", "oci": "0.11.0", "logs": "0.12.0"}
 DEFAULT_PARALLEL = 4
 DEFAULT_KEEP_BACKUPS = 2
 # steps that can run on several servers at once: each is put in a phase (consecutive steps of one phase run together)
@@ -1835,7 +1835,7 @@ def job_view(j, with_steps=False):
 
 def recent_jobs(cid, limit=25):
     return [job_view(j) for j in db().execute(
-        "SELECT * FROM jobs WHERE client_id=? AND COALESCE(kind,'') NOT IN ('status_auto','metrics','oci_test') "
+        "SELECT * FROM jobs WHERE client_id=? AND COALESCE(kind,'') NOT IN ('status_auto','metrics','oci_test','logs') "
         "ORDER BY created_at DESC LIMIT ?",
         (cid, limit))]
 
@@ -1847,6 +1847,8 @@ def get_job(jid):
     if not j:
         return jsonify(error="No such job."), 404
     get_client(j["client_id"])
+    if j["kind"] == "logs" and not can_operate():
+        return jsonify(error="Reading logs needs the operator role."), 403
     expire_stale(j["client_id"])
     j = db().execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
     since = int(request.args.get("since", 0) or 0)
@@ -2022,6 +2024,7 @@ def finalize(j):
     meta = jload(j["meta"], {}) or {}
     pairs = step_results(j)
     record_states(j, pairs)
+    history_from(j, pairs, j["finished_at"] or time.time())
     if kind == "metrics":
         store_metrics(j, pairs)
     if kind == "certs":
@@ -4095,6 +4098,9 @@ def purge_monitor_jobs(now=None):
     db().execute(f"DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE kind IN ({kinds}) AND finalized=1 "
                  f"AND created_at<?)", old)
     db().execute(f"DELETE FROM jobs WHERE kind IN ({kinds}) AND finalized=1 AND created_at<?", old)
+    # log text isn't kept longer than a day
+    db().execute("DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE kind='logs' AND created_at<?)",
+                 (now - LOG_KEEP,))
 
 
 def monitor_tick(now=None, force=False):
@@ -4115,6 +4121,12 @@ def monitor_tick(now=None, force=False):
         _monitor_state["cleanup"] = now
         mon.cleanup(db(), now)
         purge_monitor_jobs(now)
+        for c in db().execute("SELECT id FROM clients").fetchall():
+            try:
+                backfill_history(c["id"])
+                refresh_uptime(c["id"], now)
+            except Exception as e:
+                app.logger.warning("uptime for %s not refreshed: %s", c["id"], e)
     return True
 
 
@@ -4267,6 +4279,155 @@ def get_metrics(cid):
     if metric == "disk":
         out["mount"] = mount
     return jsonify(out)
+
+
+# ---------------------------------------------------------------- monitoring: uptime (from domain status history)
+UPTIME_MAX_DAYS = 90
+
+
+def history_from(j, pairs, at):
+    """Domain states this job saw, into domain_history (only changes are kept). A stop Pegasus did is planned; a start
+    that failed leaves the domain down, unplanned."""
+    for st, r in pairs:
+        op = str(st.get("op", ""))
+        if not r or not op.startswith("domain.") or op == "domain.clearcache":
+            continue
+        t = st.get("target") or {}
+        env = st.get("environment") or j["environment"]
+        if r.get("exit_code") is None:
+            state = "unreachable"
+        else:
+            state = domain_state(t.get("role"), op, r.get("output"), r.get("exit_code"))
+            if op == "domain.start" and state == "unknown":
+                state = "stopped"
+        mon.record_history(db(), j["client_id"], env, t.get("ip") or t.get("host"), t.get("role"), t.get("domain"),
+                           state, at, j["id"], deliberate=(op == "domain.stop"))
+
+
+def backfill_history(cid):
+    """Once per client: replay the status history already in finished jobs into domain_history."""
+    if get_setting(cid, "history_backfilled"):
+        return 0
+    n = 0
+    # only what came before the history recorded live since this version started
+    first = db().execute("SELECT MIN(at) t FROM domain_history WHERE client_id=?", (cid,)).fetchone()["t"] or time.time()
+    for j in db().execute("SELECT * FROM jobs WHERE client_id=? AND finished_at IS NOT NULL AND finished_at<? AND "
+                          "status NOT IN ('queued','running') AND params LIKE '%\"domain.%' ORDER BY finished_at",
+                          (cid, first)).fetchall():
+        history_from(j, step_results(j), j["finished_at"])
+        n += 1
+    put_setting(cid, "history_backfilled", True)
+    return n
+
+
+def env_domains(cid):
+    """{env: {"tier", "keys": [(host_key, role, domain)], "hosts": {host_key: host name}}}"""
+    out = {}
+    for s in db().execute("SELECT * FROM servers WHERE client_id=? ORDER BY environment COLLATE NOCASE, id", (cid,)):
+        e = out.setdefault(s["environment"], {"tier": "", "keys": [], "hosts": {}})
+        e["tier"] = e["tier"] or s["tier"] or ""
+        hk = s["ip"] or s["host"]
+        e["keys"].append((hk, s["role"], s["domain"]))
+        e["hosts"][hk] = s["host"] or hk
+    return out
+
+
+def env_uptime(cid, days, now=None):
+    now = now or time.time()
+    start = mon.midnight(now) - (days - 1) * 86400
+    sla = mon.get_rules(db(), cid)["sla"]
+    today = mon.day_of(now)
+    out = []
+    for env, e in env_domains(cid).items():
+        tier = "prod" if is_prd(e["tier"]) else "nonprod"
+        u = mon.uptime(db(), cid, env, e["keys"], start, now, e["hosts"])
+        mon.store_daily(db(), cid, env, u["days"], now, today)
+        out.append({"env": env, "tier": tier, "sla": sla[tier], "uptime_pct": u["uptime_pct"],
+                    "days": [{"date": d["date"], "uptime_pct": d["uptime_pct"]} for d in u["days"]],
+                    "incidents": u["incidents"]})
+    return out
+
+
+def refresh_uptime(cid, now=None):
+    env_uptime(cid, 2, now)
+
+
+@app.get("/api/clients/<cid>/uptime")
+@need("viewer")
+def get_uptime(cid):
+    get_client(cid)
+    try:
+        days = int(request.args.get("days") or 30)
+    except ValueError:
+        days = 0
+    if not 1 <= days <= UPTIME_MAX_DAYS:
+        return jsonify(error=f"days must be between 1 and {UPTIME_MAX_DAYS}."), 400
+    backfill_history(cid)
+    return jsonify(envs=env_uptime(cid, days))
+
+
+# ---------------------------------------------------------------- monitoring: PeopleSoft logs (operator only)
+LOG_KINDS = {"appsrv": ("app", "Application server log"), "tuxlog": ("app", "Tuxedo log (application server)"),
+             "prcs": ("prcs", "Process scheduler log"), "web": ("web", "Web server log (PIA_weblogic.log)"),
+             "webout": ("web", "Web server output (PIA_stdout.log)")}
+LOG_KEEP = 86400
+
+
+def env_logs(cid, env):
+    """[(id, label, server row)] the environment offers. With one domain per role the id is the log kind (appsrv);
+    with several, kind:host:domain, and the label names the server."""
+    servers = env_servers(cid, env)
+    out = []
+    for kind, (role, label) in LOG_KINDS.items():
+        rows = [s for s in servers if s["role"] == role and s["domain"]]
+        for s in rows:
+            if len(rows) == 1:
+                out.append((kind, label, s))
+            else:
+                out.append((f"{kind}:{s['host'] or s['ip']}:{s['domain']}", f"{label}, {s['host'] or s['ip']} "
+                                                                             f"{s['domain']}", s))
+    return out
+
+
+@app.get("/api/clients/<cid>/environments/<env>/logs")
+@need("operator")
+def list_logs(cid, env):
+    get_client(cid)
+    if not env_servers(cid, env):
+        return jsonify(error="That environment has no servers."), 404
+    return jsonify(logs=[{"id": i, "label": label, "host": s["host"] or s["ip"], "domain": s["domain"]}
+                         for i, label, s in env_logs(cid, env)])
+
+
+@app.post("/api/clients/<cid>/environments/<env>/logs")
+@need("operator")
+def read_log(cid, env):
+    get_client(cid)
+    body = request.get_json(silent=True) or {}
+    if not env_servers(cid, env):
+        return jsonify(error="That environment has no servers."), 404
+    want = str(body.get("log") or "")
+    found = [(i, label, s) for i, label, s in env_logs(cid, env) if i == want]
+    if not found:
+        return jsonify(error="That log isn't offered for this environment."), 400
+    try:
+        lines = int(body.get("lines") or 200)
+    except (TypeError, ValueError):
+        return jsonify(error="lines must be a number."), 400
+    lines = max(1, min(lines, 1000))
+    _, label, s = found[0]
+    cons = capable_connectors(cid, "logs")
+    if not cons:
+        if db().execute("SELECT 1 FROM connectors WHERE client_id=? AND revoked=0", (cid,)).fetchone():
+            return jsonify(error=f"Reading logs needs connector {NEEDS_VERSION['logs']} or newer, online. "
+                                 "Update the connector first."), 409
+        return jsonify(error="This client has no connector yet."), 409
+    step = {"op": "logs.read", "target": target_of(s), "log": want.split(":", 1)[0], "lines": lines,
+            "label": f"{label} on {s['host'] or s['ip']} ({lines} lines)"}
+    jid = queue_light_job(cid, "logs", f"read {label.lower()} {env}", [step], cons[0]["id"], ttl=QUEUE_TTL,
+                          meta={"environment": env}, created_by=who())
+    audit("log_read", cid, environment=env, log=want, host=s["host"] or s["ip"], lines=lines, job=jid)
+    return jsonify(job_id=jid)
 
 
 # ---------------------------------------------------------------- connector API (called by connectors only)

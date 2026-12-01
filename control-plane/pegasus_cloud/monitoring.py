@@ -43,6 +43,13 @@ CREATE INDEX IF NOT EXISTS alarms_client ON alarms (client_id, state, last_seen)
 CREATE UNIQUE INDEX IF NOT EXISTS alarms_open_once ON alarms (client_id, dedupe) WHERE state='open';
 CREATE TABLE IF NOT EXISTS alarm_rules (client_id TEXT PRIMARY KEY, rules TEXT NOT NULL, sla TEXT NOT NULL,
   updated_by TEXT, updated_at REAL);
+CREATE TABLE IF NOT EXISTS domain_history (client_id TEXT NOT NULL, env TEXT NOT NULL, host_key TEXT NOT NULL,
+  role TEXT NOT NULL, domain TEXT NOT NULL, state TEXT NOT NULL, planned INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
+  job_id TEXT);
+CREATE INDEX IF NOT EXISTS domain_history_env ON domain_history (client_id, env, at);
+CREATE TABLE IF NOT EXISTS uptime_daily (client_id TEXT NOT NULL, env TEXT NOT NULL, date TEXT NOT NULL,
+  observed_seconds REAL NOT NULL, down_seconds REAL NOT NULL, uptime_pct REAL NOT NULL, computed_at REAL NOT NULL,
+  PRIMARY KEY (client_id, env, date));
 """
 
 
@@ -142,9 +149,13 @@ def rollup(c, now=None, since=None):
 
 
 def cleanup(c, now=None):
-    """Drop raw samples and rollups past their retention. Returns rows removed."""
+    """Drop raw samples, rollups and domain history past their retention. Returns rows removed."""
     now = now or time.time()
     n = c.execute("DELETE FROM metric_samples WHERE t<?", (now - RAW_KEEP,)).rowcount
+    cut = now - UPTIME_KEEP          # each domain keeps its last state from before the cut-off: it's still its state
+    n += c.execute("DELETE FROM domain_history WHERE at<? AND rowid NOT IN (SELECT MAX(rowid) FROM domain_history "
+                   "WHERE at<? GROUP BY client_id, env, host_key, role, domain)", (cut, cut)).rowcount
+    n += c.execute("DELETE FROM uptime_daily WHERE date<?", (day_of(now - 400 * 86400),)).rowcount
     for step, keep in ROLLUP_KEEP.items():
         n += c.execute("DELETE FROM metric_rollups WHERE step=? AND t<?", (step, now - keep)).rowcount
     return n
@@ -357,3 +368,117 @@ def evaluate(c, cid, by_host, envs, rules, now):
             if r["dedupe"] not in seen and any(m == "disk" for m, _, _, _ in values):
                 clear_alarm(c, r["id"], now)
     return events
+
+
+# ---------------------------------------------------------------- uptime, from domain status history
+# domain_history keeps each domain's state only when it changes (running / stopped / unreachable), from status
+# checks, starts, stops and patching. A stop Pegasus was asked to do (a stop, restart, clear cache, schedule or
+# patching job) is planned, and stays planned until the domain is seen running again: planned downtime doesn't count
+# against uptime. An environment is down while any of its domains is stopped or unreachable without being planned.
+DOWN = ("stopped", "unreachable")
+UPTIME_KEEP = 400 * 86400
+
+
+def record_history(c, cid, env, host_key, role, domain, state, at, job_id=None, deliberate=False):
+    """Remember a domain's state if it changed. Returns True when a row was written."""
+    if state not in ("running",) + DOWN or not env:
+        return False
+    prev = c.execute("SELECT state, planned FROM domain_history WHERE client_id=? AND env=? AND host_key=? AND role=? "
+                     "AND domain=? AND at<=? ORDER BY at DESC, rowid DESC LIMIT 1",
+                     (cid, env, host_key or "", role or "", domain or "", at)).fetchone()
+    planned = 0
+    if state in DOWN:
+        planned = 1 if deliberate or (prev and prev["state"] in DOWN and prev["planned"]) else 0
+    if prev and prev["state"] == state and prev["planned"] == planned:
+        return False
+    c.execute("INSERT INTO domain_history (client_id, env, host_key, role, domain, state, planned, at, job_id) "
+              "VALUES (?,?,?,?,?,?,?,?,?)", (cid, env, host_key or "", role or "", domain or "", state, planned, at, job_id))
+    return True
+
+
+def day_of(t):
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+def midnight(t):
+    return bucket(t, 86400)
+
+
+def describe_down(keys, hosts):
+    """'Domain down: APPDOM', 'Domains down: A, B', or 'Server unreachable: host'."""
+    unreach = sorted({hosts.get(k[0], k[0]) for k, st in keys if st == "unreachable"})
+    down = sorted({k[2] for k, st in keys if st == "stopped"})
+    parts = []
+    if down:
+        parts.append(("Domain down: " if len(down) == 1 else "Domains down: ") + ", ".join(down))
+    if unreach:
+        parts.append(("Server unreachable: " if len(unreach) == 1 else "Servers unreachable: ") + ", ".join(unreach))
+    return "; ".join(parts) or "Down"
+
+
+def uptime(c, cid, env, keys, start, end, hosts=None):
+    """Uptime of one environment between start and end (epoch seconds).
+
+    keys: the environment's current domains as (host_key, role, domain); history of removed domains is ignored.
+    Returns {"uptime_pct", "observed", "down", "days": [{"date", "uptime_pct", "observed", "down"}],
+    "incidents": [{"start", "end", "minutes", "reason"}]}. Time before the first status Pegasus saw for the
+    environment isn't counted; days with nothing observed are left out; uptime_pct is None with nothing observed."""
+    hosts = hosts or {}
+    keys = set(keys)
+    rows = [r for r in c.execute("SELECT host_key, role, domain, state, planned, at FROM domain_history WHERE "
+                                 "client_id=? AND env=? AND at<? ORDER BY at, rowid", (cid, env, end))
+            if (r["host_key"], r["role"], r["domain"]) in keys]
+    empty = {"uptime_pct": None, "observed": 0, "down": 0, "days": [], "incidents": []}
+    if not rows:
+        return empty
+    obs_start = max(start, rows[0]["at"])
+    if obs_start >= end:
+        return empty
+    cur, i = {}, 0
+    while i < len(rows) and rows[i]["at"] <= obs_start:
+        r = rows[i]
+        cur[(r["host_key"], r["role"], r["domain"])] = (r["state"], r["planned"])
+        i += 1
+
+    def down_now():
+        return [(k, st) for k, (st, pl) in cur.items() if st in DOWN and not pl]
+    intervals, since, reason = [], None, None
+    d = down_now()
+    if d:
+        since, reason = obs_start, describe_down(d, hosts)
+    for r in rows[i:]:
+        cur[(r["host_key"], r["role"], r["domain"])] = (r["state"], r["planned"])
+        d = down_now()
+        if d and since is None:
+            since, reason = r["at"], describe_down(d, hosts)
+        elif not d and since is not None:
+            intervals.append((since, r["at"], reason, False))
+            since = None
+    if since is not None:
+        intervals.append((since, end, reason, True))
+    days, total_down = [], 0.0
+    t = midnight(obs_start)
+    while t < end:
+        a, b = max(t, obs_start), min(t + 86400, end)
+        if b > a:
+            down = sum(max(0.0, min(b, y) - max(a, x)) for x, y, _, _ in intervals)
+            days.append({"date": day_of(t), "uptime_pct": round(100.0 * (1 - down / (b - a)), 2), "observed": b - a,
+                         "down": down})
+            total_down += down
+        t += 86400
+    observed = end - obs_start
+    return {"uptime_pct": round(100.0 * (1 - total_down / observed), 2), "observed": observed, "down": total_down,
+            "days": days,
+            "incidents": [{"start": isoz(x), "end": None if ongoing else isoz(y), "minutes": int(round((y - x) / 60)),
+                           "reason": why} for x, y, why, ongoing in intervals]}
+
+
+def store_daily(c, cid, env, days, now, today):
+    """Keep finished days (not today) in uptime_daily, for reports."""
+    for d in days:
+        if d["date"] < today:
+            c.execute("INSERT INTO uptime_daily (client_id, env, date, observed_seconds, down_seconds, uptime_pct, "
+                      "computed_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(client_id, env, date) DO UPDATE SET "
+                      "observed_seconds=excluded.observed_seconds, down_seconds=excluded.down_seconds, "
+                      "uptime_pct=excluded.uptime_pct, computed_at=excluded.computed_at",
+                      (cid, env, d["date"], d["observed"], d["down"], d["uptime_pct"], now))

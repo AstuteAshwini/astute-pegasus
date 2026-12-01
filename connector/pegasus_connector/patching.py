@@ -19,6 +19,7 @@ Operations
   tls.check      the certificates listed addresses serve, and when they expire (read-only; certs.py)
   metrics.host   CPU, memory, load and disk use of a server (read-only; monitoring.py)
   metrics.oci / alarms.oci   a compartment's metrics and firing alarms from OCI Monitoring (read-only)
+  logs.read      the last lines of a whitelisted PeopleSoft log under PS_CFG_HOME (read-only)
 """
 import base64
 import hashlib
