@@ -31,6 +31,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- Phase 5 landed: `LiveMonitoring.jsx` adds the monthly usage report CSV download (`GET /usage-report?month=YYYY-MM`) with month picker; verified `npm run build`, `npm run build:demo`, and `npm run brand-lint` (46 files, all Astute palette).
 - Phase 4 landed: `EnvDrawer.jsx` enables Monitoring (per-environment host CPU/memory/disk charts + drill-down), Uptime (30-day bars vs SLA + incidents from `GET /uptime`), and Logs (pick from `GET .../logs`, `POST` to run and stream in `JobConsole`; run button hidden for viewers).
 - Phase 3 landed: `LiveMonitoring.jsx` adds the Data-source panel (`GET /monitoring/source`, "OCI Monitoring API → Connector → Pegasus", last sample time, "Update connector" badge when `version_ok` is false); `LiveSettings.jsx` adds per-environment OCI compartment OCID + "Test OCI access" (`PUT/POST .../environments/<env>/oci[/test]`).
 - Phase 2 landed: `LiveMonitoring.jsx` adds the Alarms panel (`GET /alarms?state=open|all`, `POST /alarms/<id>/ack` for operators/admins); `LiveHome.jsx` adds firing alarms and near-full disks to the Mission Control attention list; `LiveSettings.jsx` adds the alarm thresholds and SLA targets editor (`GET/PUT /alarm-rules`, read-only for viewers).

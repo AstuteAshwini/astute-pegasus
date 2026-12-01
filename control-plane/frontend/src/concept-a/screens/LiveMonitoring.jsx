@@ -1,7 +1,7 @@
 // Monitoring on live data: host metrics (CPU, memory, disk), domain states, connector health,
 // TLS certificates, and recent failed jobs per customer.
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing, Cloud, Radio, ArrowRight, Settings2 } from "lucide-react";
+import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing, Cloud, Radio, ArrowRight, Settings2, Download } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, Pill, PageHeader, Drawer, Field, inputCls, StateDot, TierTag, Segmented } from "../kit.jsx";
 import { useShell } from "../App.jsx";
@@ -43,6 +43,7 @@ function ClientMonitoring({ client }) {
   const [mount, setMount] = useState("/u01");
   const [series, setSeries] = useState(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
+  const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   const { run, view } = useNotice();
   const [job, setJob] = useState(null);
@@ -132,15 +133,38 @@ function ClientMonitoring({ client }) {
     ? (metric === "cpu" ? activeHost.cpu : metric === "mem" ? activeHost.mem : activeHost.disk?.find((d) => d.mount === activeMount)?.used_pct ?? null)
     : null;
 
+  const downloadReport = () => run(async () => {
+    const res = await fetch(`/api/clients/${cid}/usage-report?month=${encodeURIComponent(reportMonth)}`, {
+      credentials: "same-origin",
+      headers: { "X-Requested-With": "pegasus" },
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error || `Usage report isn't available yet (${res.status}).`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pegasus-usage-${cid}-${reportMonth}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, `Downloaded usage report for ${reportMonth}.`);
+
   return (
     <div className="@container">
       <PageHeader eyebrow={<><Activity className="size-3.5" />Monitoring · {client.name}</>} title="Every instance, one view"
         sub="Host metrics, domain availability, the connector, and TLS certificates."
         actions={
-          <>
+          <div className="flex flex-wrap items-center gap-2">
             <Segmented layoutId="mon-range" ariaLabel="Metric time range" value={range} onChange={setRange} options={RANGES} />
+            <input type="month" aria-label="Usage report month" value={reportMonth} onChange={(e) => setReportMonth(e.target.value)}
+              className={cx(inputCls, "h-9 w-auto text-[12.5px]")} />
+            <Button icon={Download} onClick={downloadReport}>Usage CSV</Button>
             <Button icon={RefreshCw} onClick={() => run(async () => checkAll(cid), "Checking every domain now. States update as the connector reports back.")}>Check domains now</Button>
-          </>
+          </div>
         } />
       {certs.error && <Banner tone="error">{certs.error}</Banner>}
       {view}
