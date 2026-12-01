@@ -10,8 +10,11 @@ import {
 } from "lucide-react";
 import { cx, sparkPath } from "../../shared/ui.jsx";
 import { jobs, DOMAIN_STATES, people } from "../../shared/data.js";
+import { get, post } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
 import { Button, Pill, Segmented, StateDot, TierTag, Drawer, Field, inputCls, Confirm, ease, dots } from "../kit.jsx";
+import { MultiHostChart, HOST_COLORS } from "./MetricChart.jsx";
+import { Loading, EmptyBox, fmtTime } from "../liveKit.jsx";
 import { useShell } from "../App.jsx";
 import { envExtras, logFiles, logLines, envLink, signinLink, PS_CFG_HOME } from "../fleetExtras.js";
 import { Section, AlertRow, JiraRow, Empty, TICKET_LABEL } from "./bits.jsx";
@@ -30,7 +33,8 @@ const TABS = [
 ];
 
 export default function EnvDrawer({ env, ticket, onClose, onJob, onRemovalRequested, onRemoveLive }) {
-  const { clients } = useLive();
+  const { clients, me } = useLive();
+  const canOperate = me?.roleId !== "viewer";
   const [tab, setTab] = useState("overview");
   const [confirm, setConfirm] = useState(null);
   const [removing, setRemoving] = useState(false);
@@ -71,14 +75,14 @@ export default function EnvDrawer({ env, ticket, onClose, onJob, onRemovalReques
               <ShareLink route={envLink(env.clientId, env.id, x.jira?.key)} />
             </div>
 
-            <Segmented layoutId="env-tab" value={tab} onChange={setTab} options={env.live ? TABS.filter((t) => t.value === "overview" || t.value === "jobs") : TABS} />
+            <Segmented layoutId="env-tab" ariaLabel="Environment sections" value={tab} onChange={setTab} options={TABS} />
 
             <AnimatePresence mode="wait">
               <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
                 {tab === "overview" && <Overview env={env} x={x} run={run} onEmail={() => setEmail(true)} openLogs={openLogs} />}
-                {tab === "monitoring" && <Monitoring x={x} run={run} openLogs={openLogs} />}
-                {tab === "uptime" && <Uptime env={env} x={x} />}
-                {tab === "logs" && <Logs x={x} server={logServer} setServer={setLogServer} connector={client.connector.id} />}
+                {tab === "monitoring" && (env.live ? <LiveMonitoringTab env={env} x={x} run={run} canOperate={canOperate} openLogs={openLogs} /> : <Monitoring x={x} run={run} openLogs={openLogs} />)}
+                {tab === "uptime" && (env.live ? <LiveUptimeTab env={env} /> : <Uptime env={env} x={x} />)}
+                {tab === "logs" && (env.live ? <LiveLogsTab env={env} canOperate={canOperate} onJob={onJob} connector={client?.connector?.id} /> : <Logs x={x} server={logServer} setServer={setLogServer} connector={client.connector.id} />)}
                 {tab === "jobs" && <Jobs onJob={onJob} env={env} client={client} />}
               </motion.div>
             </AnimatePresence>
@@ -165,7 +169,7 @@ function Overview({ env, x, run, onEmail, openLogs }) {
                     {[["start", "Start"], ["stop", "Stop"], ["restart", "Restart"], ["clearcache", "Clear cache"]].map(([id, label]) => (
                       <button key={id} onClick={() => run({ ...(ACTIONS.find((a) => a.id === id) || {}), id, label }, s)} className={cx("ml-2.5", id === "stop" ? "text-risk/80 hover:text-risk day:text-navy" : "text-accent/80 hover:text-accent")}>{label}</button>
                     ))}
-                    {!x.live && <button onClick={() => openLogs(s.host)} className="ml-2.5 text-accent/80 hover:text-accent">Logs</button>}
+                    <button onClick={() => openLogs(s.host)} className="ml-2.5 text-accent/80 hover:text-accent">Logs</button>
                   </td>
                 </tr>
               ))}
@@ -380,6 +384,306 @@ function Logs({ x, server, setServer, connector }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ── Live Monitoring tab (per-environment hosts from GET /metrics & GET /usage) ───────────────────
+function LiveMonitoringTab({ env, x, run, canOperate, openLogs }) {
+  const cid = env.clientId;
+  const hosts = env.hosts || [];
+  const [metric, setMetric] = useState("cpu");
+  const [range, setRange] = useState("6h");
+  const [focus, setFocus] = useState(null);
+  const [hidden, setHidden] = useState({});
+  const [usage, setUsage] = useState([]);
+  const [seriesList, setSeriesList] = useState([]);
+  const [stepSeconds, setStepSeconds] = useState(300);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let stop = false;
+    get(`/api/clients/${cid}/usage`)
+      .then((d) => { if (!stop) setUsage((d?.hosts || []).filter((h) => !h.env || h.env === env.name)); })
+      .catch(() => { if (!stop) setUsage([]); });
+    return () => { stop = true; };
+  }, [cid, env.name]);
+
+  useEffect(() => {
+    if (!hosts.length || metric === "disk") { setLoading(false); return; }
+    let stop = false;
+    setLoading(true);
+    Promise.all(
+      hosts.map((h) =>
+        get(`/api/clients/${cid}/metrics?host=${encodeURIComponent(h)}&metric=${metric}&range=${range}`)
+          .then((d) => ({ host: h, points: d?.points || [], step: d?.step_seconds || 300 }))
+          .catch(() => ({ host: h, points: [], step: 300 }))
+      )
+    ).then((res) => {
+      if (stop) return;
+      setSeriesList(res.map((r) => ({ host: r.host, points: r.points })));
+      if (res[0]?.step) setStepSeconds(res[0].step);
+      setLoading(false);
+    });
+    return () => { stop = true; };
+  }, [cid, hosts.join(), metric, range]);
+
+  const usageByHost = Object.fromEntries(usage.map((u) => [u.host, u]));
+  const selServer = focus ? x.servers.find((s) => s.host === focus) : null;
+  const selUsage = focus ? usageByHost[focus] : null;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Segmented size="sm" layoutId="live-env-metric" ariaLabel="Environment metric" value={metric} onChange={setMetric}
+          options={[{ value: "cpu", label: "CPU" }, { value: "mem", label: "Memory" }, { value: "disk", label: "Disk" }]} />
+        <Segmented size="sm" layoutId="live-env-range" ariaLabel="Environment metric range" value={range} onChange={setRange}
+          options={["1h", "6h", "24h", "7d"]} />
+        <span className="text-[11.5px] text-muted/80">{hosts.length} host{hosts.length === 1 ? "" : "s"}</span>
+      </div>
+
+      <div className="rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
+        {metric === "disk" ? (
+          usage.length ? (
+            <div className="space-y-3">
+              {usage.map((u) => {
+                const primary = u.disk?.find((d) => d.mount === "/u01") || u.disk?.[0];
+                const pct = primary?.used_pct;
+                return (
+                  <button key={u.host} type="button" onClick={() => setFocus(u.host === focus ? null : u.host)}
+                    className={cx("block w-full text-left", focus && focus !== u.host && "opacity-45")}>
+                    <div className="mb-1 flex text-[12px]">
+                      <span className="font-mono text-fg">{u.host}</span>
+                      <span className="ml-2 font-mono text-muted/70">{primary?.mount || "/u01"}</span>
+                      <span className={cx("ml-auto tabular", pct != null && pct >= 85 ? "font-semibold text-risk day:text-navy" : "text-muted")}>
+                        {pct != null ? `${pct.toFixed(1)}%` : "–"}
+                      </span>
+                    </div>
+                    <div className="h-2.5 overflow-hidden rounded-full bg-fg/[0.06]">
+                      <div className={cx("h-full rounded-full transition-all", pct != null && pct >= 85 ? "bg-orange" : "bg-teal")}
+                        style={{ width: `${Math.min(100, Math.max(0, pct || 0))}%` }} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyBox>No disk data collected yet.</EmptyBox>
+          )
+        ) : (
+          <MultiHostChart
+            seriesList={seriesList}
+            stepSeconds={stepSeconds}
+            range={range}
+            threshold={metric === "mem" ? 90 : 85}
+            focus={focus}
+            hidden={hidden}
+            onFocus={setFocus}
+            loading={loading}
+          />
+        )}
+
+        {hosts.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2 border-t border-fg/[0.06] pt-3">
+            {hosts.map((h, i) => (
+              <button key={h} type="button" onClick={() => setFocus(h === focus ? null : h)}
+                onDoubleClick={() => setHidden((prev) => ({ ...prev, [h]: !prev[h] }))}
+                className={cx("flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px]",
+                  focus === h ? "border-accent bg-accent/10 text-fg" : "border-fg/10 text-muted hover:text-fg",
+                  hidden[h] && "line-through opacity-50")}>
+                <span className="size-2 rounded-full" style={{ background: HOST_COLORS[i % HOST_COLORS.length] }} />
+                <span className="font-mono">{h}</span>
+              </button>
+            ))}
+            <span className="ml-auto self-center text-[11px] text-muted/70">Click a host to drill in · double-click to hide</span>
+          </div>
+        )}
+      </div>
+
+      {focus && (selUsage || selServer) && (
+        <div className="rounded-xl border border-accent/30 bg-surface p-4 day:bg-[linear-gradient(160deg,#FFFFFF,#E6F4F1)]">
+          <div className="flex flex-wrap items-center gap-2">
+            {selServer && <StateDot state={selServer.state} size={8} />}
+            <span className="font-mono text-[14px] font-semibold text-fg">{focus}</span>
+            {selServer && <span className="text-[12px] text-muted/80">{ROLE_LABEL[selServer.role]} · {selServer.domain} · {selServer.ip}</span>}
+            <button type="button" onClick={() => setFocus(null)} className="ml-auto rounded p-1 text-muted hover:text-fg" aria-label="Close host details"><X className="size-4" /></button>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {[
+              ["CPU now", selUsage?.cpu != null ? `${selUsage.cpu.toFixed(1)}%` : "–", selUsage?.cpu >= 85],
+              ["Memory now", selUsage?.mem != null ? `${selUsage.mem.toFixed(1)}%` : "–", selUsage?.mem >= 90],
+              ["Disk (/u01)", (() => { const d = selUsage?.disk?.find((x) => x.mount === "/u01") || selUsage?.disk?.[0]; return d?.used_pct != null ? `${d.used_pct.toFixed(1)}%` : "–"; })(), (selUsage?.disk || []).some((d) => d.used_pct >= 85)],
+            ].map(([l, v, hot]) => (
+              <div key={l} className="rounded-lg border border-fg/[0.08] bg-well px-3 py-2 day:bg-white">
+                <div className="text-[11px] text-muted/80">{l}</div>
+                <div className={cx("font-display text-[18px] font-bold tabular", hot ? "text-risk day:text-navy" : "text-fg")}>{v}</div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {canOperate && selServer && (
+              <>
+                <Button size="sm" icon={Play} onClick={() => run({ id: "start", label: "Start" }, selServer)}>Start</Button>
+                <Button size="sm" variant="danger" icon={Square} onClick={() => run({ id: "stop", label: "Stop" }, selServer)}>Stop</Button>
+                <Button size="sm" icon={Eraser} onClick={() => run({ id: "clearcache", label: "Clear cache" }, selServer)}>Clear cache</Button>
+              </>
+            )}
+            <Button size="sm" variant="ghost" icon={FileText} className="ml-auto" onClick={() => openLogs(focus)}>Open logs</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Live Uptime tab (GET /api/clients/<cid>/uptime?days=30) ──────────────────────────────────────
+function LiveUptimeTab({ env }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let stop = false;
+    setLoading(true);
+    get(`/api/clients/${env.clientId}/uptime?days=30`)
+      .then((d) => { if (!stop) setData(d); })
+      .catch(() => { if (!stop) setData(null); })
+      .finally(() => { if (!stop) setLoading(false); });
+    return () => { stop = true; };
+  }, [env.clientId, env.name]);
+
+  if (loading && !data) return <Loading text="Loading uptime…" />;
+  const entry = data?.envs?.find((e) => e.env === env.name);
+  if (!entry) return <EmptyBox>No uptime data collected yet.</EmptyBox>;
+
+  const sla = entry.sla ?? (env.tier === "PRD" ? 99.9 : 99.0);
+  const met = entry.uptime_pct == null || entry.uptime_pct >= sla;
+  const days = entry.days || [];
+  const incidents = entry.incidents || [];
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className={cx("rounded-xl border p-4", met ? "border-fg/[0.08] bg-well day:bg-[linear-gradient(160deg,#FFFFFF,#E6F4F1)]" : "border-orange/40 bg-orange/[0.06] day:bg-[linear-gradient(160deg,#FFFFFF,#FDD8B9)]")}>
+          <div className="text-[11.5px] text-muted/80">Uptime, last 30 days</div>
+          <div className="mt-1 font-display text-[30px] font-extrabold leading-none text-fg">{entry.uptime_pct != null ? `${entry.uptime_pct}%` : "–"}</div>
+          <div className="mt-1.5 text-[11.5px]">
+            {entry.uptime_pct == null ? <span className="text-muted/80">No data collected yet</span> : met ? <span className="text-accent day:text-teal">Meets the {sla}% SLA</span> : <span className="font-medium text-risk day:text-navy">Below the {sla}% SLA</span>}
+          </div>
+        </div>
+        <div className="rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
+          <div className="text-[11.5px] text-muted/80">SLA target ({env.tier})</div>
+          <div className="mt-1 font-display text-[30px] font-extrabold leading-none text-fg">{sla}%</div>
+          <div className="mt-1.5 text-[11.5px] text-muted/80">≈ {Math.round(((100 - sla) / 100) * 30 * 24 * 60)} min of downtime allowed a month</div>
+        </div>
+        <div className="rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
+          <div className="text-[11.5px] text-muted/80">Measured by</div>
+          <div className="mt-1 text-[13px] font-medium text-fg">Domain and host availability checks</div>
+          <div className="mt-1.5 text-[11.5px] text-muted/80">Scheduled stops are excluded</div>
+        </div>
+      </div>
+
+      {days.length > 0 && (
+        <div className="rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
+          <div className="mb-2 flex text-[11.5px] text-muted/80"><span>{days[0].date}</span><span className="ml-auto">{days[days.length - 1].date}</span></div>
+          <div className="flex gap-1">
+            {days.map((d) => {
+              const cls = d.uptime_pct == null ? "bg-fg/15 day:bg-silver" : d.uptime_pct >= sla ? "bg-teal" : d.uptime_pct >= 95 ? "bg-apricot" : "bg-orange";
+              return <span key={d.date} title={`${d.date} · ${d.uptime_pct != null ? `${d.uptime_pct}%` : "no data"}`} className={cx("h-9 flex-1 rounded-[3px]", cls)} />;
+            })}
+          </div>
+        </div>
+      )}
+
+      <div>
+        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted/80">Incidents</div>
+        {incidents.length ? incidents.map((inc, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-3 border-t border-fg/[0.06] py-2.5 text-[12.5px]">
+            <span className="w-36 shrink-0 text-muted/80">{fmtTime(inc.start)}</span>
+            <span className="min-w-0 flex-1 text-fg">{inc.reason}</span>
+            <Pill tone="apricot" icon={Clock3}>{inc.minutes} min</Pill>
+          </div>
+        )) : <Empty>No unplanned downtime in the last 30 days</Empty>}
+      </div>
+    </div>
+  );
+}
+
+// ── Live Logs tab (GET/POST /api/clients/<cid>/environments/<env>/logs) ──────────────────────────
+function LiveLogsTab({ env, canOperate, onJob, connector }) {
+  const [logs, setLogs] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState("");
+  const [lines, setLines] = useState(200);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    let stop = false;
+    setLoading(true);
+    setErr("");
+    get(`/api/clients/${env.clientId}/environments/${encodeURIComponent(env.name)}/logs`)
+      .then((d) => {
+        if (stop) return;
+        const list = d?.logs || [];
+        setLogs(list);
+        if (list.length) setSelected(list[0].id);
+      })
+      .catch(() => { if (!stop) setLogs(null); })
+      .finally(() => { if (!stop) setLoading(false); });
+    return () => { stop = true; };
+  }, [env.clientId, env.name]);
+
+  if (loading && !logs) return <Loading text="Loading available logs…" />;
+  if (!logs || !logs.length) return <EmptyBox>No logs available for this environment yet.</EmptyBox>;
+
+  const activeLog = logs.find((l) => l.id === selected) || logs[0];
+
+  const runLog = async () => {
+    if (!canOperate || !activeLog) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const clamped = Math.max(1, Math.min(1000, Number(lines) || 200));
+      const r = await post(`/api/clients/${env.clientId}/environments/${encodeURIComponent(env.name)}/logs`, { log: activeLog.id, lines: clamped });
+      onJob({ id: r.job_id, what: `${activeLog.label} (${clamped} lines)`, env: env.name, by: "you" });
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {logs.map((l) => (
+          <button key={l.id} type="button" onClick={() => setSelected(l.id)}
+            className={cx("flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors",
+              activeLog?.id === l.id ? "border-accent bg-accent/[0.08] text-fg day:bg-mint" : "border-fg/[0.08] text-muted hover:border-fg/20 hover:text-fg day:bg-white")}>
+            <FileText className="size-4 shrink-0 text-accent" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-medium text-fg">{l.label}</div>
+              <div className="font-mono text-[11px] text-muted/75">{l.id}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
+        <Field label="Lines to fetch" hint="Capped at 1000 lines">
+          <input type="number" min={1} max={1000} className={cx(inputCls, "h-9 w-32 tabular")} value={lines}
+            onChange={(e) => setLines(e.target.value)} disabled={!canOperate} />
+        </Field>
+        {canOperate ? (
+          <Button variant="primary" icon={Play} disabled={busy} onClick={runLog}>
+            {busy ? "Starting…" : "Read log"}
+          </Button>
+        ) : (
+          <span className="text-[12px] text-muted/80">Read-only for viewers.</span>
+        )}
+        <span className="ml-auto text-[11.5px] text-muted/75">Runs through {connector || "connector"} and opens in the job console.</span>
+      </div>
+      {err && <p role="alert" className="rounded-lg border border-orange/50 bg-orange/10 px-3 py-2 text-[12.5px] text-fg">{err}</p>}
     </div>
   );
 }

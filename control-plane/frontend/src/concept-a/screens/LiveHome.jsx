@@ -3,7 +3,7 @@
 // GET /api/clients/<cid>/patching?environment=… for each environment, GET /api/clients/<cid>/certs and
 // GET /api/clients/<cid>/access-requests. Nothing here is estimated: counts are of real rows.
 import { useEffect, useMemo, useState } from "react";
-import { Radar, Server, Cable, ShieldCheck, Ticket, Lock, KeyRound, History, CircleAlert, Check, ArrowRight, RefreshCw, Building2 } from "lucide-react";
+import { Radar, Server, Cable, ShieldCheck, Ticket, Lock, KeyRound, History, CircleAlert, Check, ArrowRight, RefreshCw, Building2, BellRing, HardDrive } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, Pill, PageHeader, StateDot } from "../kit.jsx";
 import { useShell } from "../App.jsx";
@@ -24,12 +24,14 @@ export default function LiveHome() {
     setBusy(true);
     const out = {};
     await Promise.all(clients.map(async (c) => {
-      const [patching, certs, access] = await Promise.all([
+      const [patching, certs, access, alarms, usage] = await Promise.all([
         Promise.all(c.envs.map((e) => get(`/api/clients/${c.id}/patching?environment=${encodeURIComponent(e.name)}`).then((v) => [e.name, v]).catch(() => [e.name, null]))).then(Object.fromEntries),
         get(`/api/clients/${c.id}/certs`).catch(() => null),
         get(`/api/clients/${c.id}/access-requests`).catch(() => null),
+        get(`/api/clients/${c.id}/alarms?state=open`).catch(() => null),
+        get(`/api/clients/${c.id}/usage`).catch(() => null),
       ]);
-      out[c.id] = { patching, certs, access };
+      out[c.id] = { patching, certs, access, alarms, usage };
     }));
     setExtra(out); setBusy(false); setStamp(new Date().toISOString());
   };
@@ -52,8 +54,10 @@ export default function LiveHome() {
     const warn = x.certs?.warn_days ?? 30;
     const certsBad = (x.certs?.certs || []).filter((r) => r.error || (r.days_left != null && r.days_left <= warn));
     const accessPending = (x.access?.requests || []).filter((r) => r.status === "pending");
+    const openAlarms = (x.alarms?.alarms || []).filter((a) => a.state === "open" && !a.acked_by);
+    const usageHosts = x.usage?.hosts || [];
     const failed = (c.jobs || []).filter((j) => ["failed", "expired"].includes(j.status) && Date.now() - new Date(j.created_at) < 86400000);
-    return { c, domains, running, envPatch, certsBad, accessPending, failed,
+    return { c, domains, running, envPatch, certsBad, accessPending, openAlarms, usageHosts, failed,
       outstanding: envPatch.reduce((n, p) => n + (p.outstanding || 0), 0), behind: envPatch.filter((p) => p.outstanding).length,
       top: Math.max(0, ...envPatch.map((p) => p.top || 0)), tickets: envPatch.flatMap((p) => (p.tickets || []).map((t) => ({ ...t, env: p.env.name }))) };
   }), [clients, extra]);
@@ -69,6 +73,17 @@ export default function LiveHome() {
   for (const r of rows) {
     const open = (route) => { setScope(r.c.id); go(route); };
     if (r.c.connector.status === "offline") items.push({ rank: 0, icon: Cable, tone: "orange", text: `${r.c.name}: ${r.c.connector.count ? `connector offline (seen ${r.c.connector.lastSeen})` : "no connector registered"}`, act: "Connectors", go: () => open("connectors") });
+    for (const a of r.openAlarms) items.push({ rank: a.severity === "critical" ? 0 : 1, icon: BellRing, tone: a.severity === "critical" ? "orange" : "apricot", text: `${r.c.name}${a.env ? ` · ${a.env}` : ""}: ${a.title} (${a.host})`, act: "Monitoring", go: () => open("monitoring") });
+    for (const h of r.usageHosts) {
+      const hasDiskAlarm = r.openAlarms.some((a) => a.host === h.host && a.metric === "disk");
+      if (!hasDiskAlarm) {
+        for (const d of h.disk || []) {
+          if (d.used_pct != null && d.used_pct >= 85) {
+            items.push({ rank: d.used_pct >= 95 ? 1 : 2, icon: HardDrive, tone: d.used_pct >= 95 ? "orange" : "apricot", text: `${r.c.name}${h.env ? ` · ${h.env}` : ""}: disk ${d.mount} at ${d.used_pct.toFixed(1)}% on ${h.host}`, act: "Monitoring", go: () => open("monitoring") });
+          }
+        }
+      }
+    }
     const down = r.domains.filter((s) => s.state === "stopped" || s.state === "unreachable");
     if (down.length) items.push({ rank: 1, icon: Server, tone: "orange", text: `${r.c.name}: ${down.length} domain${down.length === 1 ? "" : "s"} not running (${[...new Set(down.map((s) => s.host))].slice(0, 3).join(", ")})`, act: "Fleet", go: () => open("fleet") });
     for (const p of r.envPatch) if (p.outstanding) items.push({ rank: p.top >= 9 ? 1 : 2, icon: ShieldCheck, tone: sevTone(p.top), text: `${r.c.name} · ${p.env.name}: ${p.outstanding} update${p.outstanding === 1 ? "" : "s"} outstanding (${p.comps.join(", ")})${p.top ? `, highest CVSS ${p.top.toFixed(1)}` : ""}`, act: "Patching", go: () => open("patching") });

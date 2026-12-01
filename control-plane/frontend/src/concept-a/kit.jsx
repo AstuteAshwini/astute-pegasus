@@ -133,16 +133,16 @@ export function ScoreDial({ score, size = 44, stroke = 3.5 }) {
   );
 }
 
-export function Segmented({ options, value, onChange, size = "md", layoutId }) {
+export function Segmented({ options, value, onChange, size = "md", layoutId, ariaLabel }) {
   const fallback = useId();
   return (
-    <div className="inline-flex shrink-0 whitespace-nowrap rounded-lg border border-fg/10 bg-well p-0.5">
+    <div role="group" aria-label={ariaLabel} className="inline-flex shrink-0 whitespace-nowrap rounded-lg border border-fg/10 bg-well p-0.5">
       {options.map((o) => {
         const v = typeof o === "string" ? o : o.value;
         const label = typeof o === "string" ? o : o.label;
         const on = v === value;
         return (
-          <button key={v} onClick={() => onChange(v)} className={cx("relative rounded-md px-3 font-medium transition-colors", size === "sm" ? "h-7 text-[12px]" : "h-8 text-[12.5px]", on ? "text-fg" : "text-muted/80 hover:text-fg")}>
+          <button key={v} type="button" aria-pressed={on} onClick={() => onChange(v)} className={cx("relative rounded-md px-3 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent", size === "sm" ? "h-7 text-[12px]" : "h-8 text-[12.5px]", on ? "text-fg" : "text-muted/80 hover:text-fg")}>
             {on && <motion.span layoutId={layoutId || fallback} className="absolute inset-0 rounded-md bg-fg/10 shadow-[inset_0_1px_0_#FFFFFF1a] day:bg-white day:shadow-[0_1px_3px_#003C5133]" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
             <span className="relative">{label}</span>
           </button>
