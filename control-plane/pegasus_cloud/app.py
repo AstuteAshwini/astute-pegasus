@@ -3881,9 +3881,15 @@ def store_metrics(j, pairs):
             host = (st.get("target") or {}).get("host") or r["data"].get("host")
             if host:
                 ssh[host] = mon.host_values(r["data"])
-    n = mon.store_samples(db(), cid, mon.merge_sources(ssh, oci), t)
+    by_host = mon.merge_sources(ssh, oci)
+    n = mon.store_samples(db(), cid, by_host, t)
     if n and j["connector_id"]:
         db().execute("UPDATE connectors SET last_sample=? WHERE id=?", (t, j["connector_id"]))
+    envs = {}
+    for env, host, _ in env_of_hosts(cid):
+        envs.setdefault(host, env)
+    events = mon.evaluate(db(), cid, by_host, envs, mon.get_rules(db(), cid)["rules"], t)
+    notify_alarms(cid, events)
     return n
 
 
@@ -3942,7 +3948,95 @@ def env_of_hosts(cid):
 
 
 def open_alarm_counts(cid):
-    return {}
+    return {r["host"]: r["n"] for r in db().execute(
+        "SELECT host, COUNT(*) n FROM alarms WHERE client_id=? AND state='open' GROUP BY host", (cid,))}
+
+
+def alarm_recipients(cid):
+    """The client's own operators and admins; for a client without its own users, Astute's."""
+    rs = db().execute("SELECT email FROM users WHERE client_id=? AND disabled=0 AND role IN ('operator','admin')",
+                      (cid,)).fetchall()
+    if not rs:
+        rs = db().execute("SELECT email FROM users WHERE client_id IS NULL AND disabled=0 AND role IN "
+                          "('operator','admin')").fetchall()
+    return [r["email"] for r in rs][:20]
+
+
+def notify_alarms(cid, events):
+    """Email each alarm that opened (or went from warning to critical), if email is set up. Sent in the background
+    so a slow SMTP server never holds up the connector."""
+    if not events or not mail_ready():
+        return
+    client = db().execute("SELECT name FROM clients WHERE id=?", (cid,)).fetchone()
+    name = client["name"] if client else cid
+    alarms = [(ev, db().execute("SELECT * FROM alarms WHERE id=?", (aid,)).fetchone()) for ev, aid in events]
+    lines = [f"* [{a['severity'].upper()}] {a['title']} on {a['host']} ({a['env'] or '-'})"
+             + (", now critical" if ev == "escalated" else "") + f", since {mon.isoz(a['first_seen'])}"
+             for ev, a in alarms if a]
+    crit = any(a and a["severity"] == "critical" for _, a in alarms)
+    subject = f"[Pegasus] {'CRITICAL' if crit else 'Warning'}: {len(lines)} alarm{'s' if len(lines) != 1 else ''} " \
+              f"for {name}"
+    text = (f"Pegasus raised {'this alarm' if len(lines) == 1 else 'these alarms'} for {name}:\n\n" + "\n".join(lines)
+            + f"\n\nSee and acknowledge them in Pegasus: {PUBLIC_URL or ''}/next/\n\nPegasus, by Astute\n")
+    cfg, pw, to = mail_cfg(), box().open(get_setting("_global", "mail_password", "")), alarm_recipients(cid)
+
+    def deliver():
+        for addr in to:
+            try:
+                mailer.send(cfg, pw, addr, subject, text)
+            except Exception as e:                   # one bad address doesn't stop the rest
+                app.logger.warning("alarm email to %s failed: %s", addr, e)
+    threading.Thread(target=deliver, daemon=True).start()
+
+
+@app.get("/api/clients/<cid>/alarms")
+@need("viewer")
+def get_alarms(cid):
+    get_client(cid)
+    state = request.args.get("state") or "open"
+    if state not in ("open", "all"):
+        return jsonify(error="state must be open or all."), 400
+    if state == "open":
+        rs = db().execute("SELECT * FROM alarms WHERE client_id=? AND state='open' ORDER BY "
+                          "CASE severity WHEN 'critical' THEN 0 ELSE 1 END, first_seen DESC", (cid,)).fetchall()
+    else:
+        rs = db().execute("SELECT * FROM alarms WHERE client_id=? ORDER BY CASE state WHEN 'open' THEN 0 ELSE 1 END, "
+                          "last_seen DESC LIMIT 500", (cid,)).fetchall()
+    return jsonify(alarms=[mon.alarm_view(r) for r in rs])
+
+
+@app.post("/api/clients/<cid>/alarms/<int:aid>/ack")
+@need("operator")
+def ack_alarm(cid, aid):
+    get_client(cid)
+    a = db().execute("SELECT * FROM alarms WHERE id=? AND client_id=?", (aid, cid)).fetchone()
+    if not a:
+        return jsonify(error="No such alarm."), 404
+    if not a["acked_at"]:
+        db().execute("UPDATE alarms SET acked_by=?, acked_at=? WHERE id=?", (actor_label(), time.time(), aid))
+        audit("alarm_acknowledged", cid, alarm=aid, title=a["title"], host=a["host"] or "", severity=a["severity"])
+    return jsonify(ok=True)
+
+
+@app.get("/api/clients/<cid>/alarm-rules")
+@need("viewer")
+def get_alarm_rules(cid):
+    get_client(cid)
+    return jsonify(mon.get_rules(db(), cid))
+
+
+@app.put("/api/clients/<cid>/alarm-rules")
+@need("operator")
+def put_alarm_rules(cid):
+    get_client(cid)
+    try:
+        clean = mon.clean_rules(request.get_json(silent=True))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    before = mon.get_rules(db(), cid)
+    mon.put_rules(db(), cid, clean, actor_label())
+    audit("alarm_rules_changed", cid, before=before, after=clean)
+    return jsonify(clean)
 
 
 @app.get("/api/clients/<cid>/usage")

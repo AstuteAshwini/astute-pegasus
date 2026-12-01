@@ -38,7 +38,7 @@ def clean(env):
     """Each test starts without samples or monitoring jobs, and the connector counts as online."""
     env["agent"].heartbeat()
     c = cp.connect()
-    for t in ("metric_samples", "metric_rollups", "metric_latest", "locks"):
+    for t in ("metric_samples", "metric_rollups", "metric_latest", "locks", "alarms"):
         c.execute(f"DELETE FROM {t}")
     c.execute("DELETE FROM jobs WHERE kind IN ('metrics','oci_test') AND status IN ('queued','running')")
     c.close()
