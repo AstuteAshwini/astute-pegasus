@@ -9,7 +9,9 @@ Nothing connects to it, and the SSH key it uses never leaves the machine it runs
 * It runs only **named operations**, listed in `operations.py`: connection test, psadmin status/start/stop,
   patch levels, finding PeopleSoft domains on a server (`discover`) and trusting a server's host key after an operator
   compared its fingerprint (`hostkey.trust`), the latest-release lookup (`catalog`), patch download and staging, a check that no WebLogic or
-  Tuxedo process is running, patch apply, and SSH key check/add/remove. Commands and scripts (including the apply
+  Tuxedo process is running, patch apply, SSH key check/add/remove, and monitoring reads (host metrics from `/proc`
+  and `df`, OCI Monitoring metrics and firing alarms, and the last lines of a fixed list of PeopleSoft logs under
+  `PS_CFG_HOME`, in `monitoring.py`). Commands and scripts (including the apply
   scripts, in `patching.py`) are built here from fixed templates; every value is validated and shell-quoted.
   Nothing sent by the control plane is ever run as a shell command.
 * Every job must carry a valid **signature** from the control plane's key (learned once, at registration), be
@@ -22,7 +24,7 @@ Nothing connects to it, and the SSH key it uses never leaves the machine it runs
 ```
 
 `read_only` allows only checks (ping, status, patch levels, scanning for domains, latest-release lookup, the process
-check and SSH key checks). `paused` refuses everything (a kill switch that keeps the connector online). `allowed_operations` limits it
+check, SSH key checks, and the monitoring reads). `paused` refuses everything (a kill switch that keeps the connector online). `allowed_operations` limits it
 to a list. Stopping the service cuts Pegasus off completely.
 
 ## Identity: its own key and a certificate
@@ -86,6 +88,10 @@ copied to the servers over SSH. The connector needs outbound HTTPS to `updates.o
 
 ## Install and register (Python on Linux or Windows)
 
+On Linux, `./install.sh` creates a virtual environment (`./venv`) with everything the connector needs;
+`./install.sh --oci` also installs the OCI Python SDK for OCI Monitoring and prints the dynamic group and read-only
+policy to create (see `docs/monitoring/CUSTOMER_OCI_SETUP.md`). Or by hand:
+
 ```bash
 python3 -m pip install -r requirements.txt
 python3 -m pegasus_connector register --url https://<control plane> --token <one-time token> \
@@ -123,3 +129,13 @@ each home (e.g. psadm1 for the JDK and WebLogic), and SSH keys are added for the
 
 The connector runs up to 4 jobs at once (`PEGASUS_WORKERS`), so a status check doesn't wait behind a long download.
 Pegasus still allows only one job per environment at a time.
+
+## Monitoring
+
+Every minute Pegasus asks the connector for each server's CPU, memory, load and disk use. The probe is read-only and
+runs as the SSH user; only `PS_CFG_HOME` is looked up as the PeopleSoft owner (at most every 6 hours per server).
+With the OCI SDK installed (`install.sh --oci`) and a compartment set for an environment in Pegasus, the connector
+also reads that compartment's instance metrics and firing alarms from the OCI Monitoring API, signed as its own
+instance (no keys stored); without the SDK those reads fail with "OCI SDK not installed" and everything else carries
+on. `PEGASUS_OCI_ENDPOINT` (or `"oci": {"endpoint": ...}` in `config.json`) points it at another Monitoring endpoint;
+plain `http://` is accepted only for localhost (the dev stack's stand-in).

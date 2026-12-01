@@ -4423,11 +4423,48 @@ def read_log(cid, env):
                                  "Update the connector first."), 409
         return jsonify(error="This client has no connector yet."), 409
     step = {"op": "logs.read", "target": target_of(s), "log": want.split(":", 1)[0], "lines": lines,
-            "label": f"{label} on {s['host'] or s['ip']} ({lines} lines)"}
+            "label": f"{label} ({lines} lines)"}
     jid = queue_light_job(cid, "logs", f"read {label.lower()} {env}", [step], cons[0]["id"], ttl=QUEUE_TTL,
                           meta={"environment": env}, created_by=who())
     audit("log_read", cid, environment=env, log=want, host=s["host"] or s["ip"], lines=lines, job=jid)
     return jsonify(job_id=jid)
+
+
+# ---------------------------------------------------------------- monitoring: monthly usage report
+REPORT_COLUMNS = ["env", "host", "cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct", "uptime_pct"]
+
+
+@app.get("/api/clients/<cid>/usage-report")
+@need("viewer")
+def usage_report(cid):
+    c = get_client(cid)
+    now = time.time()
+    month = str(request.args.get("month") or mon.day_of(now)[:7])
+    try:
+        start, end = mon.month_bounds(month)
+    except ValueError:
+        return jsonify(error="month must look like 2026-11."), 400
+    if start > now:
+        return jsonify(error="That month hasn't started yet."), 400
+    mon.rollup(db(), now)                      # today's numbers up to the minute
+    usage = mon.month_usage(db(), cid, start, end)
+    backfill_history(cid)
+    ups = {}
+    for env, e in env_domains(cid).items():
+        u = mon.uptime(db(), cid, env, e["keys"], start, min(end, now), e["hosts"])
+        mon.store_daily(db(), cid, env, u["days"], now, mon.day_of(now))
+        ups[env] = u["uptime_pct"]
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(REPORT_COLUMNS)
+    for env, host, _ in env_of_hosts(cid):
+        h = usage.get(host, {})
+        w.writerow([env, host] + ["" if h.get(k) is None else h[k] for k in REPORT_COLUMNS[2:7]]
+                   + ["" if ups.get(env) is None else ups[env]])
+    audit("usage_report_downloaded", cid, month=month)
+    name = re.sub(r"[^A-Za-z0-9]+", "-", c["name"]).strip("-").lower() or cid
+    return buf.getvalue(), 200, {"Content-Type": "text/csv; charset=utf-8",
+                                 "Content-Disposition": f'attachment; filename="pegasus-usage-{name}-{month}.csv"'}
 
 
 # ---------------------------------------------------------------- connector API (called by connectors only)
