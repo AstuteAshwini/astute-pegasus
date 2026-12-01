@@ -1379,7 +1379,7 @@ def plan_steps(servers, action):
 
 # what each action needs from the connector, for actions newer connectors added
 NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0",
-                 "metrics": "0.10.0"}
+                 "metrics": "0.10.0", "oci": "0.11.0"}
 DEFAULT_PARALLEL = 4
 DEFAULT_KEEP_BACKUPS = 2
 # steps that can run on several servers at once: each is put in a phase (consecutive steps of one phase run together)
@@ -3860,20 +3860,213 @@ def queue_metrics(cid, now=None):
     if not cons:
         return None
     steps = metrics_steps(cid, hosts)
-    steps += oci_steps(cid)
+    oci = oci_steps(cid)
+    if oci:          # OCI needs a connector new enough and with the SDK; host metrics go ahead either way
+        able = [c for c in cons if oci_able(c)]
+        cons = able or cons
+        if able:
+            steps += oci
     return queue_light_job(cid, "metrics", "collect host metrics", steps, cons[0]["id"], ttl=max(2 * MONITOR_EVERY, 60),
                            parallel=METRICS_PARALLEL)
 
 
+# ---------------------------------------------------------------- monitoring: OCI Monitoring API, per environment
+OCI_OCID = re.compile(r"^ocid1\.(compartment|tenancy)\.oc\d+\.[A-Za-z0-9\-]*\.[A-Za-z0-9]{1,100}$")
+OCI_TEST_WAIT = float(os.environ.get("PEGASUS_OCI_TEST_WAIT", "30"))
+OCI_SEVERITY = {"CRITICAL": "critical", "ERROR": "critical", "WARNING": "warning", "INFO": "warning"}
+
+
+def oci_able(con):
+    return bool(con["oci_sdk"]) and not is_newer(NEEDS_VERSION["oci"], con["version"] or "0")
+
+
+def oci_settings(cid):
+    """{env: {"compartment_id", "ok", "detail", "checked"}} for environments with OCI Monitoring set up."""
+    return get_setting(cid, "oci_monitoring", {}) or {}
+
+
+def oci_compartments(cid):
+    """{compartment id: [envs]} for the client's environments that still exist."""
+    envs = {e for e, _, _ in env_of_hosts(cid)}
+    out = {}
+    for env, v in sorted(oci_settings(cid).items()):
+        if env in envs and v.get("compartment_id"):
+            out.setdefault(v["compartment_id"], []).append(env)
+    return out
+
+
 def oci_steps(cid):
-    return []
+    steps = []
+    for comp, envs in oci_compartments(cid).items():
+        steps += [{"op": "metrics.oci", "compartment_id": comp, "label": f"OCI metrics for {', '.join(envs)}",
+                   "ignore_failure": True, "independent": True},
+                  {"op": "alarms.oci", "compartment_id": comp, "label": f"OCI alarms for {', '.join(envs)}",
+                   "ignore_failure": True, "independent": True}]
+    return steps
+
+
+def oci_status(cid, comp, ok, detail):
+    st = oci_settings(cid)
+    changed = False
+    for env, v in st.items():
+        if v.get("compartment_id") == comp:
+            v.update(ok=ok, detail=str(detail or "")[:300], checked=time.time())
+            changed = True
+    if changed:
+        put_setting(cid, "oci_monitoring", st)
+
+
+def step_error(r):
+    d = r.get("data") if r and isinstance(r.get("data"), dict) else {}
+    if d.get("error"):
+        return d["error"]
+    tail = [l for l in str((r or {}).get("output") or "").splitlines() if l.strip()]
+    return tail[-1][:300] if tail else "The connector didn't answer."
+
+
+def same_host(display, host):
+    a, b = str(display or "").strip().lower(), str(host or "").strip().lower()
+    return bool(a and b) and (a == b or a.split(".")[0] == b.split(".")[0])
+
+
+def oci_values(cid, pairs):
+    """{inventory host: [(metric, mount, value)]} from this round's metrics.oci results. OCI names instances by their
+    display name, matched to the inventory's host names (case-insensitive, domain ignored) in the compartment's
+    environments."""
+    comps = oci_compartments(cid)
+    hosts_by_env = {}
+    for env, host, _ in env_of_hosts(cid):
+        hosts_by_env.setdefault(env, []).append(host)
+    out = {}
+    for st, r in pairs:
+        if st["op"] != "metrics.oci":
+            continue
+        comp = st.get("compartment_id")
+        if not r or r.get("exit_code") != 0 or not isinstance(r.get("data"), dict):
+            oci_status(cid, comp, False, step_error(r))
+            continue
+        found = r["data"].get("hosts") or {}
+        oci_status(cid, comp, True, f"Read {r['data'].get('series', 0)} metrics")
+        candidates = [h for env in comps.get(comp, []) for h in hosts_by_env.get(env, [])]
+        for display, data in found.items():
+            if not isinstance(data, dict):
+                continue
+            for h in candidates:
+                if same_host(display, h):
+                    out[h] = mon.host_values({k: data.get(k) for k in ("cpu", "mem", "load1", "io")})
+    return out
+
+
+def store_oci_alarms(cid, pairs, now):
+    """FIRING OCI alarms become alarms with source "oci"; ones that stopped firing clear."""
+    comps = oci_compartments(cid)
+    events = []
+    for st, r in pairs:
+        if st["op"] != "alarms.oci":
+            continue
+        comp = st.get("compartment_id")
+        if not r or r.get("exit_code") != 0 or not isinstance(r.get("data"), dict):
+            continue
+        env = (comps.get(comp) or [None])[0]
+        firing = set()
+        for a in r["data"].get("alarms") or []:
+            if not isinstance(a, dict) or not a.get("id"):
+                continue
+            key = f"oci|{comp}|{a['id']}"
+            firing.add(key)
+            ev, aid = mon.upsert_alarm(db(), cid, key, now, severity=OCI_SEVERITY.get(str(a.get("severity")).upper(),
+                                                                                       "warning"),
+                                       title=str(a.get("name") or "OCI alarm")[:200], env=env, host=None,
+                                       metric="oci", source="oci", ext_id=str(a["id"])[:255])
+            if ev in ("opened", "escalated"):
+                events.append((ev, aid))
+        for row_ in db().execute("SELECT id, dedupe FROM alarms WHERE client_id=? AND source='oci' AND state='open' "
+                                 "AND dedupe LIKE ?", (cid, f"oci|{comp}|%")).fetchall():
+            if row_["dedupe"] not in firing:
+                mon.clear_alarm(db(), row_["id"], now)
+    return events
+
+
+@app.put("/api/clients/<cid>/environments/<env>/oci")
+@need("operator")
+def put_env_oci(cid, env):
+    get_client(cid)
+    if env not in {e for e, _, _ in env_of_hosts(cid)}:
+        return jsonify(error="That environment has no servers."), 404
+    comp = str((request.get_json(silent=True) or {}).get("compartment_id") or "").strip()
+    if comp and not OCI_OCID.match(comp):
+        return jsonify(error="Enter the compartment's OCID (ocid1.compartment.oc1..…), from the OCI Console."), 400
+    st = oci_settings(cid)
+    before = (st.get(env) or {}).get("compartment_id") or ""
+    if comp:
+        st[env] = {"compartment_id": comp, "ok": None, "detail": "", "checked": None} if comp != before else st[env]
+    else:
+        st.pop(env, None)
+    put_setting(cid, "oci_monitoring", st)
+    audit("oci_monitoring_changed", cid, environment=env, compartment=comp or "removed", before=before or "none")
+    return jsonify(ok=True)
+
+
+@app.post("/api/clients/<cid>/environments/<env>/oci/test")
+@need("operator")
+def test_env_oci(cid, env):
+    get_client(cid)
+    comp = (oci_settings(cid).get(env) or {}).get("compartment_id")
+    if not comp:
+        return jsonify(error="Set the environment's compartment OCID first."), 400
+    cons = capable_connectors(cid, "oci")
+    if not cons:
+        old = capable_connectors(cid, "metrics")
+        return jsonify(ok=False, detail=f"Update the connector to {NEEDS_VERSION['oci']} or newer first." if old or
+                       db().execute("SELECT 1 FROM connectors WHERE client_id=? AND revoked=0", (cid,)).fetchone()
+                       else "No connector is online for this client.")
+    able = [c for c in cons if c["oci_sdk"]]
+    if not able:
+        return jsonify(ok=False, detail="OCI SDK not installed on the connector: run install.sh --oci on it.")
+    jid = queue_light_job(cid, "oci_test", f"test OCI Monitoring access for {env}",
+                          [{"op": "metrics.oci", "compartment_id": comp, "label": f"Test OCI access for {env}"}],
+                          able[0]["id"], ttl=OCI_TEST_WAIT + 5, created_by=who())
+    deadline = time.time() + OCI_TEST_WAIT
+    while time.time() < deadline:
+        j = db().execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+        if j["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.25)
+    else:
+        db().execute("UPDATE jobs SET status='expired', finished_at=?, note='test timed out' WHERE id=? AND "
+                     "status IN ('queued','running')", (time.time(), jid))
+        return jsonify(ok=False, detail=f"The connector didn't answer within {OCI_TEST_WAIT:.0f} seconds.")
+    (st, r), = step_results(j)
+    ok = bool(r and r.get("exit_code") == 0)
+    detail = f"Read {(r.get('data') or {}).get('series', 0)} metrics" if ok else step_error(r)
+    oci_status(cid, comp, ok, detail)
+    audit("oci_monitoring_tested", cid, environment=env, ok=ok, detail=detail)
+    return jsonify(ok=ok, detail=detail)
+
+
+@app.get("/api/clients/<cid>/monitoring/source")
+@need("viewer")
+def monitoring_source(cid):
+    get_client(cid)
+    cons = []
+    for c in db().execute("SELECT * FROM connectors WHERE client_id=? AND revoked=0 ORDER BY created_at", (cid,)):
+        behind = [f for f in ("metrics", "oci", "logs") if f in NEEDS_VERSION and
+                  is_newer(NEEDS_VERSION[f], c["version"] or "0")]
+        cons.append({"id": c["id"], "name": c["name"], "version": c["version"], "version_ok": "metrics" not in behind,
+                     "update_for": behind, "oci_sdk": bool(c["oci_sdk"]), "last_sample": mon.isoz(c["last_sample"]),
+                     "online": bool(c["last_seen"] and time.time() - c["last_seen"] < ONLINE_WINDOW)})
+    st = oci_settings(cid)
+    envs = [{"env": e, "oci_compartment": (st.get(e) or {}).get("compartment_id"), "oci_ok": (st.get(e) or {}).get("ok"),
+             "oci_detail": (st.get(e) or {}).get("detail") or None}
+            for e in dict.fromkeys(e for e, _, _ in env_of_hosts(cid))]
+    return jsonify(connectors=cons, envs=envs, needs_version=NEEDS_VERSION["metrics"])
 
 
 def store_metrics(j, pairs):
     """Samples from a finished metrics round: SSH values per host, OCI's cpu and memory where it has them."""
     cid = j["client_id"]
     t = j["finished_at"] or j["claimed_at"] or time.time()
-    ssh, oci = {}, {}
+    ssh, oci = {}, oci_values(cid, pairs)
     for st, r in pairs:
         if not r or not isinstance(r.get("data"), dict):
             continue
@@ -3889,6 +4082,7 @@ def store_metrics(j, pairs):
     for env, host, _ in env_of_hosts(cid):
         envs.setdefault(host, env)
     events = mon.evaluate(db(), cid, by_host, envs, mon.get_rules(db(), cid)["rules"], t)
+    events += store_oci_alarms(cid, pairs, t)
     notify_alarms(cid, events)
     return n
 
@@ -3970,7 +4164,7 @@ def notify_alarms(cid, events):
     client = db().execute("SELECT name FROM clients WHERE id=?", (cid,)).fetchone()
     name = client["name"] if client else cid
     alarms = [(ev, db().execute("SELECT * FROM alarms WHERE id=?", (aid,)).fetchone()) for ev, aid in events]
-    lines = [f"* [{a['severity'].upper()}] {a['title']} on {a['host']} ({a['env'] or '-'})"
+    lines = [f"* [{a['severity'].upper()}] {a['title']} on {a['host'] or 'OCI'} ({a['env'] or '-'})"
              + (", now critical" if ev == "escalated" else "") + f", since {mon.isoz(a['first_seen'])}"
              for ev, a in alarms if a]
     crit = any(a and a["severity"] == "critical" for _, a in alarms)
@@ -4240,6 +4434,9 @@ def connector_heartbeat():
     up = body.get("update") if isinstance(body.get("update"), dict) else None
     can = 1 if body.get("can_update") else 0 if "can_update" in body else None
     db().execute("UPDATE connectors SET can_update=COALESCE(?, can_update) WHERE id=?", (can, con["id"]))
+    caps = body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {}
+    if "oci_sdk" in caps:
+        db().execute("UPDATE connectors SET oci_sdk=? WHERE id=?", (1 if caps["oci_sdk"] else 0, con["id"]))
     if up and up.get("state") in UPDATE_STATES:
         state, version = up["state"], str(up.get("version") or "")[:20]
         detail = re.sub(r"[^\x20-\x7e]", "", str(up.get("detail") or ""))[:300]

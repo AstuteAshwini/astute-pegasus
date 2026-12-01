@@ -204,3 +204,87 @@ class FakeServers:
         if mode == "remove":
             keys.discard(body)
         return f"ACCOUNT:{account}\nRESULT:{res}\n"
+
+
+class FakeOCIMonitoring:
+    """A stand-in for the OCI Monitoring API (telemetry.<region>.oraclecloud.com) on localhost: SummarizeMetricsData
+    for namespace oci_computeagent and ListAlarmsStatus. Point a connector at it with PEGASUS_OCI_ENDPOINT."""
+
+    def __init__(self, hosts=(), alarms=None):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.hosts = list(hosts)          # instance display names it reports metrics for
+        self.alarms = alarms if alarms is not None else []
+        self.values = {}                  # host -> {OCI metric name: value} to report instead of drifting numbers
+        self.deny = False                 # answer 404 NotAuthorizedOrNotFound, as OCI does without a policy
+        self.throttle = 0                 # answer 429 this many times first
+        self.requests = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, code, body, headers=None):
+                import json
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def gate(self):
+                from urllib.parse import parse_qs, urlparse
+                q = parse_qs(urlparse(self.path).query)
+                fake.requests.append((self.command, urlparse(self.path).path, q))
+                if fake.throttle > 0:
+                    fake.throttle -= 1
+                    self.reply(429, {"code": "TooManyRequests", "message": "slow down"}, {"Retry-After": "0"})
+                    return None
+                if fake.deny:
+                    self.reply(404, {"code": "NotAuthorizedOrNotFound", "message": "Authorization failed"})
+                    return None
+                return q
+
+            def do_POST(self):
+                import json
+                q = self.gate()
+                if q is None:
+                    return
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if not self.path.startswith("/20180401/metrics/actions/summarizeMetricsData") or \
+                        body.get("namespace") != "oci_computeagent":
+                    return self.reply(404, {"code": "NotFound", "message": "no such API"})
+                name = body["query"].split("[", 1)[0]
+                self.reply(200, [fake.series(h, name, q["compartmentId"][0]) for h in fake.hosts])
+
+            def do_GET(self):
+                q = self.gate()
+                if q is None:
+                    return
+                if not self.path.startswith("/20180401/alarms/status"):
+                    return self.reply(404, {"code": "NotFound", "message": "no such API"})
+                self.reply(200, [dict(a, status="FIRING") for a in fake.alarms])
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def series(self, host, name, compartment):
+        seed = int(hashlib.sha256(host.encode()).hexdigest()[:6], 16)
+        t = time.time()
+        default = {"CpuUtilization": 30 + 20 * math.sin(t / 700 + seed % 5), "MemoryUtilization": 55 + seed % 20,
+                   "LoadAverage": 1.0 + (seed % 10) / 10, "DiskBytesRead": 50000.0, "DiskBytesWritten": 120000.0,
+                   "DiskIopsRead": 12.0, "DiskIopsWritten": 30.0}
+        v = (self.values.get(host) or {}).get(name, default.get(name, 0))
+        stamp = lambda s: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(s))
+        return {"namespace": "oci_computeagent", "name": name, "compartmentId": compartment,
+                "dimensions": {"resourceDisplayName": host, "resourceId": f"ocid1.instance.oc1.phx.{seed:x}"},
+                "aggregatedDatapoints": [{"timestamp": stamp(t - 120), "value": v * 0.9},
+                                         {"timestamp": stamp(t - 60), "value": v}]}
+
+    def close(self):
+        self.server.shutdown()

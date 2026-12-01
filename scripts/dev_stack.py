@@ -11,6 +11,10 @@ What runs, all in this one process:
   * a stand-in for Jira and ServiceNow: tickets live in memory and are approved by "Dev Approver" 20 seconds after
     they're raised (so Request approval -> Apply can be tried end to end), and Test connection always succeeds
   * sample CVSS scores for the current CPU (the real ones come from Oracle's advisory page, which may be unreachable)
+  * monitoring: the simulated servers answer /proc and df with drifting numbers, so host metrics and charts fill in
+    every minute; a stand-in for the OCI Monitoring API (tests/fakes.py FakeOCIMonitoring, on a local port the
+    connector reaches through PEGASUS_OCI_ENDPOINT) serves metrics for hrprdapp01 and one FIRING alarm, and HRPRD's
+    compartment is set to a sample OCID, so HRPRD shows OCI as its source
 
 The first time, open the page and create the admin (setup password: dev-setup-password), then set up an
 authenticator app as usual. To try change approval: Integrations -> Jira -> any https URL, project key, email and
@@ -55,6 +59,10 @@ ADVISORY = {
 }
 
 APPROVE_AFTER = 20
+DEV_COMPARTMENT = "ocid1.compartment.oc1..aaaaaaaadevstackhrprd000000000000000000000000000000000000"
+DEV_OCI_ALARMS = [{"id": "ocid1.alarm.oc1.phx.aaaaaaaadevstack0001", "displayName": "HRPRD app server CPU above 80%",
+                   "severity": "CRITICAL", "timestampTriggered": "2026-12-01T21:10:00.000Z",
+                   "alarmSummary": "CpuUtilization[1m].mean() > 80 (dev stack sample)"}]
 
 
 class DevTickets:
@@ -180,6 +188,11 @@ def main():
                                                     "error": "Sample scores (dev stack), not Oracle's."})
     fake_oracle()
 
+    from fakes import FakeOCIMonitoring
+    oci_api = FakeOCIMonitoring(hosts=["hrprdapp01"], alarms=DEV_OCI_ALARMS)
+    os.environ["PEGASUS_OCI_ENDPOINT"] = oci_api.url
+    print(f"Stand-in OCI Monitoring API on {oci_api.url}")
+
     threading.Thread(target=cp.main, daemon=True).start()
     for _ in range(50):
         try:
@@ -189,6 +202,11 @@ def main():
         except Exception:
             time.sleep(0.2)
     cfg = seed(cp, url)
+    with cp.app.app_context():
+        for c in cp.db().execute("SELECT id FROM clients").fetchall():
+            if not cp.get_setting(c["id"], "oci_monitoring"):
+                cp.put_setting(c["id"], "oci_monitoring", {"HRPRD": {"compartment_id": DEV_COMPARTMENT, "ok": None,
+                                                                     "detail": "", "checked": None}})
 
     from pegasus_connector.agent import Agent
     from fakes import FakeServers

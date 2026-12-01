@@ -1,17 +1,43 @@
 """Monitoring operations: read-only, run every minute by the control plane's poll loop.
 
   metrics.host   CPU, memory, load, disk I/O and disk use of one server, read over SSH from /proc and df
+  metrics.oci    the compartment's instance metrics from the OCI Monitoring API (namespace oci_computeagent)
+  alarms.oci     the compartment's OCI alarms that are FIRING
+
+The OCI operations run inside the client's tenancy and sign in as the connector's own instance (an instance
+principal: no keys stored anywhere). They need the `oci` Python SDK, installed by `install.sh --oci`; without it they
+fail with "OCI SDK not installed" and host metrics carry on as before. One query per metric per compartment, never
+per host, and a 429 from OCI (10 requests a second per tenancy) is retried with a back-off.
 
 Same rule as everywhere else in the connector: the control plane names the operation and sends a server
 description; the probe script is fixed here and only reads. Nothing it sends is run as a command.
 """
+import importlib.util
+import os
 import re
 import shlex
 import time
+from urllib.parse import urlparse
+
+import requests
 
 from .operations import OperationError, check_target
 
-HANDLED = ("metrics.host",)
+HANDLED = ("metrics.host", "metrics.oci", "alarms.oci")
+OCID = re.compile(r"^ocid1\.(compartment|tenancy)\.oc\d+\.[A-Za-z0-9\-]*\.[A-Za-z0-9]{1,100}$")
+OCI_API = "/20180401"
+OCI_METRICS = {                     # OCI metric -> (query, our name, part of io)
+    "CpuUtilization": ("CpuUtilization[1m].mean()", "cpu", None),
+    "MemoryUtilization": ("MemoryUtilization[1m].mean()", "mem", None),
+    "LoadAverage": ("LoadAverage[1m].mean()", "load1", None),
+    "DiskBytesRead": ("DiskBytesRead[1m].rate()", None, "read_bps"),
+    "DiskBytesWritten": ("DiskBytesWritten[1m].rate()", None, "write_bps"),
+    "DiskIopsRead": ("DiskIopsRead[1m].rate()", None, "read_iops"),
+    "DiskIopsWritten": ("DiskIopsWritten[1m].rate()", None, "write_iops"),
+}
+OCI_PACE = 0.12             # seconds between OCI calls from one step: well under 10 a second
+OCI_RETRIES = 4
+OCI_BACKOFF = 1.0          # seconds before the first retry after a 429; doubles each time
 # whole disks only (partitions, loop devices and device-mapper volumes would count the same bytes twice)
 DISK_DEV = re.compile(r"^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme\d+n\d+)$")
 CFG_TTL = 6 * 3600          # PS_CFG_HOME is looked up as the PeopleSoft owner at most this often per server
@@ -41,6 +67,11 @@ true
 
 
 def validate(op, step, ssh_user):
+    if op in ("metrics.oci", "alarms.oci"):
+        comp = str(step.get("compartment_id") or "")
+        if not OCID.match(comp):
+            raise OperationError("compartment_id must be an OCI compartment OCID")
+        return {"compartment_id": comp}
     t = check_target(step.get("target"))
     if op == "metrics.host":
         return {"t": t}
@@ -151,7 +182,173 @@ def run_host(c, ctx, out):
     return 0, data
 
 
+# ---------------------------------------------------------------- OCI Monitoring
+class OCIError(Exception):
+    pass
+
+
+_signed = {}                # endpoint override -> (when, OCIMonitoring) signed by the instance principal
+
+
+def oci_endpoint_override(config=None):
+    """PEGASUS_OCI_ENDPOINT, or "oci": {"endpoint": ...} in config.json: a different Monitoring endpoint (a private
+    endpoint, or the dev stack's stand-in). Plain http is only accepted for localhost, and is used unsigned."""
+    return (os.environ.get("PEGASUS_OCI_ENDPOINT") or ((config or {}).get("oci") or {}).get("endpoint") or "").rstrip("/")
+
+
+def is_local_http(url):
+    u = urlparse(url)
+    return u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def sdk_available(config=None):
+    return importlib.util.find_spec("oci") is not None or is_local_http(oci_endpoint_override(config))
+
+
+class OCIMonitoring:
+    """The two Monitoring API calls Pegasus needs, signed by the instance principal."""
+
+    def __init__(self, endpoint, signer, session=None):
+        self.endpoint, self.signer, self.s = endpoint, signer, session or requests.Session()
+        self.calls, self.last = 0, 0.0
+
+    @classmethod
+    def connect(cls, config=None):
+        override = oci_endpoint_override(config)
+        if override and is_local_http(override):
+            return cls(override, None)
+        try:
+            import oci  # noqa: F401  (optional dependency)
+            from oci.auth.signers import InstancePrincipalsSecurityTokenSigner
+        except ImportError:
+            raise OCIError("OCI SDK not installed on the connector: run install.sh --oci (or pip install oci)") from None
+        hit = _signed.get(override)
+        if hit and time.time() - hit[0] < 3600:             # the signer refreshes its own token; reuse it a while
+            return hit[1]
+        try:
+            signer = InstancePrincipalsSecurityTokenSigner()
+        except Exception as e:                   # not on OCI, or no dynamic group yet
+            hint = "only works on an OCI compute instance" if "compute instance" in str(e) else str(e)[:150]
+            raise OCIError(f"Couldn't sign in as this instance (instance principal): {hint}") from None
+        api = cls(override or f"https://telemetry.{signer.region}.oraclecloud.com", signer)
+        _signed[override] = (time.time(), api)
+        return api
+
+    def call(self, method, path, params, body=None):
+        url = self.endpoint + OCI_API + path
+        for attempt in range(OCI_RETRIES + 1):
+            wait = OCI_PACE - (time.time() - self.last)
+            if wait > 0:
+                time.sleep(wait)
+            self.last = time.time()
+            self.calls += 1
+            try:
+                r = self.s.request(method, url, params=params, json=body, auth=self.signer, timeout=30)
+            except requests.RequestException as e:
+                raise OCIError(f"Couldn't reach OCI Monitoring at {self.endpoint}: {e.__class__.__name__}") from None
+            if r.status_code == 429 and attempt < OCI_RETRIES:
+                try:
+                    delay = float(r.headers.get("Retry-After") or 0)
+                except ValueError:
+                    delay = 0
+                time.sleep(min(max(delay, OCI_BACKOFF * 2 ** attempt), 30))
+                continue
+            if r.status_code in (401, 403, 404):
+                raise OCIError("Not authorised: check the IAM policy (read metrics, read alarms and read instances "
+                               "in the compartment, for the connector's dynamic group)")
+            if r.status_code == 429:
+                raise OCIError("OCI is rate-limiting this tenancy (429); the next round will try again")
+            if r.status_code >= 400:
+                try:
+                    msg = r.json().get("message") or r.text[:200]
+                except ValueError:
+                    msg = r.text[:200]
+                raise OCIError(f"OCI Monitoring said {r.status_code}: {msg}")
+            return r
+        raise OCIError("OCI is rate-limiting this tenancy")
+
+    def summarize(self, compartment, query, minutes=5, now=None):
+        now = now or time.time()
+        fmt = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+        r = self.call("POST", "/metrics/actions/summarizeMetricsData", {"compartmentId": compartment},
+                      {"namespace": "oci_computeagent", "query": query, "startTime": fmt(now - minutes * 60),
+                       "endTime": fmt(now), "resolution": "1m"})
+        return r.json() if isinstance(r.json(), list) else []
+
+    def firing_alarms(self, compartment):
+        out, page = [], None
+        for _ in range(20):
+            params = {"compartmentId": compartment, "status": "FIRING", "limit": 1000}
+            if page:
+                params["page"] = page
+            r = self.call("GET", "/alarms/status", params)
+            out += [a for a in (r.json() or []) if isinstance(a, dict) and a.get("status", "FIRING") == "FIRING"]
+            page = r.headers.get("opc-next-page")
+            if not page:
+                break
+        return out
+
+
+def ctx_config(ctx):
+    import json
+    try:
+        with open(ctx.config_path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def latest_point(series):
+    pts = [p for p in series.get("aggregatedDatapoints") or [] if isinstance(p.get("value"), (int, float))]
+    return max(pts, key=lambda p: str(p.get("timestamp") or ""))["value"] if pts else None
+
+
+def run_oci_metrics(c, ctx, out):
+    comp = c["compartment_id"]
+    try:
+        api = OCIMonitoring.connect(ctx_config(ctx))
+        hosts, series = {}, 0
+        for name, (query, key, io_key) in OCI_METRICS.items():
+            for s in api.summarize(comp, query):
+                dims = s.get("dimensions") or {}
+                host = str(dims.get("resourceDisplayName") or "")[:253]
+                v = latest_point(s)
+                if not host or v is None:
+                    continue
+                series += 1
+                h = hosts.setdefault(host, {"resource_id": dims.get("resourceId")})
+                if key:
+                    h[key] = round(float(v), 2)
+                else:
+                    h.setdefault("io", {})[io_key] = float(v)
+    except OCIError as e:
+        out(f"OCI metrics for {comp}: {e}\n")
+        return 1, {"compartment_id": comp, "error": str(e)}
+    out(f"OCI metrics for {comp}: {series} series from {len(hosts)} instance(s) in {api.calls} calls\n")
+    return 0, {"compartment_id": comp, "hosts": hosts, "series": series}
+
+
+def run_oci_alarms(c, ctx, out):
+    comp = c["compartment_id"]
+    try:
+        api = OCIMonitoring.connect(ctx_config(ctx))
+        alarms = api.firing_alarms(comp)
+    except OCIError as e:
+        out(f"OCI alarms for {comp}: {e}\n")
+        return 1, {"compartment_id": comp, "error": str(e)}
+    clean = [{"id": str(a.get("id") or "")[:255], "name": str(a.get("displayName") or "OCI alarm")[:200],
+              "severity": str(a.get("severity") or "WARNING").upper()[:20],
+              "triggered": str(a.get("timestampTriggered") or "")[:40],
+              "summary": str(a.get("alarmSummary") or "")[:300]} for a in alarms if a.get("id")]
+    out(f"OCI alarms for {comp}: {len(clean)} firing\n")
+    return 0, {"compartment_id": comp, "alarms": clean}
+
+
 def run(op, c, ctx, out):
     if op == "metrics.host":
         return run_host(c, ctx, out)
+    if op == "metrics.oci":
+        return run_oci_metrics(c, ctx, out)
+    if op == "alarms.oci":
+        return run_oci_alarms(c, ctx, out)
     raise OperationError("unhandled operation")
