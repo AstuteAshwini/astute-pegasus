@@ -133,10 +133,11 @@ OPERATIONS = {
     "os.update": "Run yum update on a server (all available updates, with sudo)",
     "host.reboot": "Reboot a server, only if Linux reports a reboot is needed, and wait for it to come back",
     "tls.check": "Read the SSL certificates listed addresses serve and when they expire (read-only)",
+    "metrics.host": "Read a server's CPU, memory, load and disk use from /proc and df (read-only)",
 }
 # allowed when local policy is read_only: nothing here changes a server
 READ_ONLY_OPERATIONS = {"ping", "domain.status", "levels", "catalog", "host.idle", "access.check", "discover",
-                        "os.check", "space.check", "tls.check"}
+                        "os.check", "space.check", "tls.check", "metrics.host"}
 
 
 class OperationError(Exception):

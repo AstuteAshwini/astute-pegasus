@@ -1,6 +1,9 @@
 """Simulated PeopleSoft servers, standing in for SSH in tests and demos."""
 import hashlib
+import math
+import random
 import re
+import time
 
 
 def levels_output(jdk="21.0.5", psu="250705"):
@@ -32,6 +35,8 @@ class FakeServers:
         self.os_downloaded = set()
         self.free_kb = {}          # mount -> free KB that df reports (default: plenty)
         self.home_kb = 3000000     # what du reports for a home
+        self.metrics = {}          # host -> {"cpu", "mem", "load1", "disk": {mount: used %}} to report instead
+        self.metrics_down = set()  # hosts whose metrics probe gets no answer
 
     def run(self, target, command, stdin=None, on_output=None, timeout=900, stdin_path=None):
         self.calls.append((target["host"], command))
@@ -42,6 +47,11 @@ class FakeServers:
             self.reboot_needed.discard(host)
             self.rebooted = getattr(self, "rebooted", []) + [host]
             out = "PEGASUS_REBOOT_SENT\n"
+        elif "MH|v1" in stdin:                                       # metrics.host
+            if host in self.metrics_down:
+                out, code = "ssh: connect to host timed out\n", 255
+            else:
+                out = self.host_metrics(host)
         elif "hostname" in command and "uptime" in command:
             out = f"{host}\nopc\n 10:00 up 3 days\n"
         elif "sstatus" in command or "-p status" in command or "-w status" in command:
@@ -142,6 +152,34 @@ class FakeServers:
         if on_output:
             on_output(out)
         return code
+
+    def host_metrics(self, host):
+        """/proc and df as the probe prints them: numbers that drift with time so charts move, unless a test set
+        exact ones in self.metrics."""
+        seed = int(hashlib.sha256(host.encode()).hexdigest()[:6], 16)
+        t = time.time()
+        wave = lambda period, phase: math.sin(t / period + phase + seed % 7)
+        m = self.metrics.get(host) or {}
+        cpu = m.get("cpu", max(1.0, min(99.0, 35 + 25 * wave(900, 0) + random.uniform(-4, 4))))
+        mem = m.get("mem", max(5.0, min(99.0, 60 + 10 * wave(3600, 1) + random.uniform(-1, 1))))
+        load = m.get("load1", round(max(0.05, cpu / 25 + random.uniform(-0.2, 0.2)), 2))
+        disk = m.get("disk") or {"/u01": 70 + seed % 15 + ((t / 86400) % 1) * 2, "/": 40 + seed % 10}
+        busy = int(cpu * 10)
+        s1 = [100000, 0, 50000, 800000, 1000, 0, 0, 0]
+        s2 = [s1[0] + busy * 7 // 10, 0, s1[2] + busy - busy * 7 // 10, s1[3] + 1000 - busy, s1[4], 0, 0, 0]
+        total = 16384000
+        lines = ["MH|v1", "S1|cpu  " + " ".join(map(str, s1)) + " 0 0",
+                 "D1|sda|1000|200000|3000|400000", "D1|sda1|900|180000|2900|390000",
+                 "S2|cpu  " + " ".join(map(str, s2)) + " 0 0",
+                 f"D2|sda|{1000 + seed % 40}|{200000 + 2048 + seed % 999}|{3000 + 25}|{400000 + 8192}",
+                 "D2|sda1|900|180000|2900|390000",
+                 f"M|MemTotal:       {total} kB", f"M|MemAvailable:   {int(total * (1 - mem / 100))} kB",
+                 f"L|{load} {load} {load} 2/400 12345", "C|/u01/cfg"]
+        for mount, pct in disk.items():
+            size = 100000000
+            used = int(size * pct / 100)
+            lines.append(f"F|{mount}|{mount}|{size}|{used}|{size - used}")
+        return "\n".join(lines) + "\n"
 
     def host_key_status(self, target):
         state = "known" if target["address"] in self.trusted else "unknown"
