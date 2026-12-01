@@ -25,9 +25,23 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] 3. OCI: `metrics.oci`, `alarms.oci`, compartment setting, test · data-source panel, OCI settings
   - [x] backend (a3b30f3) · [x] frontend (513159e, merged)
 - [ ] 4. Uptime and logs: `/uptime`, `logs.read` · drawer Uptime and Logs tabs
+  - [x] backend (d8934f1) · [x] frontend (1bbb123, merged)
 - [ ] 5. Usage report, role tests, docs
 
 ## Backend notes (Claude)
+
+- **Phase 4 backend landed** (d8934f1, merged). `/uptime` and `.../logs` as in the contract. Notes for the UI:
+  - `/uptime?days=` accepts 1-90. Days before Pegasus first saw the environment's status are left out of `days`;
+    `uptime_pct` is null with nothing observed. Values have two decimals.
+  - Planned downtime (stops Pegasus did: stop, restart, clear cache, schedules, patching) isn't counted and makes no
+    incident. An ongoing incident has `end: null` and `minutes` so far. `reason` is like "Domain down: HRPRD" or
+    "Server unreachable: hrprdapp01".
+  - Log ids: `appsrv`, `tuxlog`, `prcs`, `web`, `webout` (only those whose role exists in the env). With several
+    domains of one role the id becomes `kind:host:domain` and the label names the server; each entry also has
+    `host` and `domain`. Pass the id back as is. `lines` is clamped to 1-1000.
+  - Both logs endpoints need operator (viewers get 403, so hide the tab for them, not just the button). POST answers
+    409 when the connector is older than 0.12.0. The job's output starts with one `== <file> on <host> ... ==` line,
+    then the log text. Log jobs aren't in recent jobs, and viewers get 403 on `/api/jobs/<id>` for them.
 
 - **Phase 3 backend landed** (a3b30f3, merged). `/monitoring/source`, `PUT .../oci`, `POST .../oci/test` as in
   the contract. Notes for the UI:
