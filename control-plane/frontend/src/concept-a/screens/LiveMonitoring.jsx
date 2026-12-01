@@ -1,7 +1,7 @@
 // Monitoring on live data: host metrics (CPU, memory, disk), domain states, connector health,
 // TLS certificates, and recent failed jobs per customer.
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge } from "lucide-react";
+import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, Pill, PageHeader, Drawer, Field, inputCls, StateDot, TierTag, Segmented } from "../kit.jsx";
 import { get, post, put } from "../../api/client.js";
@@ -26,10 +26,14 @@ export default function LiveMonitoring() {
 
 function ClientMonitoring({ client }) {
   const cid = client.id;
-  const { checkAll } = useLive();
+  const { checkAll, me } = useLive();
+  const canOperate = me?.roleId !== "viewer";
   const certs = useGet(`/api/clients/${cid}/certs`, { every: 30000 });
   const [usage, setUsage] = useState(null);
   const [usageLoading, setUsageLoading] = useState(true);
+  const [alarmState, setAlarmState] = useState("open");
+  const [alarms, setAlarms] = useState(null);
+  const [alarmsLoading, setAlarmsLoading] = useState(true);
   const [range, setRange] = useState("6h");
   const [metric, setMetric] = useState("cpu");
   const [selectedHost, setSelectedHost] = useState(null);
@@ -59,6 +63,28 @@ function ClientMonitoring({ client }) {
     const id = setInterval(loadUsage, 30000);
     return () => { stop = true; clearInterval(id); };
   }, [cid]);
+
+  const loadAlarms = async (st = alarmState) => {
+    try {
+      const d = await get(`/api/clients/${cid}/alarms?state=${st}`);
+      setAlarms(d?.alarms || []);
+    } catch {
+      setAlarms(null);
+    } finally {
+      setAlarmsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let stop = false;
+    setAlarmsLoading(true);
+    get(`/api/clients/${cid}/alarms?state=${alarmState}`)
+      .then((d) => { if (!stop) setAlarms(d?.alarms || []); })
+      .catch(() => { if (!stop) setAlarms(null); })
+      .finally(() => { if (!stop) setAlarmsLoading(false); });
+    const id = setInterval(() => { if (!stop) loadAlarms(alarmState); }, 30000);
+    return () => { stop = true; clearInterval(id); };
+  }, [cid, alarmState]);
 
   const hosts = usage?.hosts || [];
   const activeHost = useMemo(() => {
@@ -159,6 +185,49 @@ function ClientMonitoring({ client }) {
           </div>
         )}
       </div>
+
+      {/* Alarms panel */}
+      <Panel className="mb-5">
+        <PanelHead icon={BellRing} title="Alarms"
+          meta={alarms ? `${alarms.filter((a) => a.state === "open").length} open` : "Host and OCI alarms"}
+          action={<Segmented size="sm" layoutId="mon-alarm-state" ariaLabel="Alarm state filter" value={alarmState} onChange={setAlarmState} options={[{ value: "open", label: "Open" }, { value: "all", label: "All" }]} />} />
+        {alarmsLoading && alarms === null ? (
+          <Loading text="Loading alarms…" />
+        ) : !alarms || !alarms.length ? (
+          <div className="px-5 pb-5"><EmptyBox>{alarmState === "open" ? "No open alarms." : "No alarms collected yet."}</EmptyBox></div>
+        ) : (
+          <div className="space-y-2 px-4 pb-4">
+            {alarms.map((a) => {
+              const crit = a.severity === "critical";
+              const isOpen = a.state === "open";
+              return (
+                <div key={a.id} className={cx("flex flex-wrap items-start gap-3 rounded-xl border px-3.5 py-3", isOpen && crit ? "border-orange/35 bg-orange/[0.05]" : "border-line bg-fg/[0.025]")}>
+                  <span className={cx("mt-1.5 size-2 shrink-0 rounded-full", !isOpen ? "bg-silver/60" : crit ? "animate-pulse bg-orange" : "bg-apricot")} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-medium text-fg">{a.title}</span>
+                      <Pill tone={crit ? "orange" : "apricot"}>{a.severity}</Pill>
+                      <Pill tone="neutral">{a.source}</Pill>
+                      {a.state !== "open" && <Pill tone="teal">{a.state}</Pill>}
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted/80">
+                      <span>{a.env} · <span className="font-mono">{a.host}</span></span>
+                      <span>{a.metric}{a.value != null ? ` ${a.value}` : ""}{a.threshold != null ? ` (threshold ${a.threshold})` : ""}</span>
+                      <span>first {fmtTime(a.first_seen)} · last {ago(a.last_seen)}</span>
+                      {a.acked_by && <span>acked by {a.acked_by} ({ago(a.acked_at)})</span>}
+                    </div>
+                  </div>
+                  {canOperate && isOpen && !a.acked_by && (
+                    <Button size="sm" onClick={() => run(async () => { await post(`/api/clients/${cid}/alarms/${a.id}/ack`, {}); await loadAlarms(alarmState); }, "Alarm acknowledged.")}>
+                      Acknowledge
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Panel>
 
       <div className="grid grid-cols-1 gap-5 @6xl:grid-cols-12">
         <div className="space-y-5 @6xl:col-span-7">

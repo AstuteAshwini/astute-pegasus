@@ -6,10 +6,10 @@
 //   GET/PUT /api/mail, POST /api/mail/test        email for sign-in links and password resets
 // Ticketing (Jira / ServiceNow) is under Integrations.
 import { useEffect, useState } from "react";
-import { Settings2, HardDrive, Target, Cloud, ListOrdered, Mail, Plus, Trash2, Check, Loader2, Send } from "lucide-react";
+import { Settings2, HardDrive, Target, Cloud, ListOrdered, Mail, Plus, Trash2, Check, Loader2, Send, BellRing } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, PageHeader, Field, inputCls, Segmented, Toggle } from "../kit.jsx";
-import { put, post } from "../../api/client.js";
+import { get, put, post } from "../../api/client.js";
 import { useLive } from "../../api/live.jsx";
 import { useClient, useGet, useNotice, Loading, NoClient, Banner } from "../liveKit.jsx";
 
@@ -25,17 +25,33 @@ export default function LiveSettings() {
 
 function ClientSettings({ client }) {
   const cid = client.id;
+  const { me } = useLive();
+  const canEdit = me?.roleId !== "viewer";
   const ps = useGet(`/api/clients/${cid}/patch-settings`);
+  const [alarmRules, setAlarmRules] = useState(null);
+  const [alarmRulesLoading, setAlarmRulesLoading] = useState(true);
+  useEffect(() => {
+    let stop = false;
+    setAlarmRulesLoading(true);
+    get(`/api/clients/${cid}/alarm-rules`)
+      .then((d) => { if (!stop) setAlarmRules(d); })
+      .catch(() => { if (!stop) setAlarmRules(null); })
+      .finally(() => { if (!stop) setAlarmRulesLoading(false); });
+    return () => { stop = true; };
+  }, [cid]);
   const { run, view } = useNotice();
   return (
     <div className="@container">
       <PageHeader eyebrow={<><Settings2 className="size-3.5" />Settings · {client.name}</>} title="Settings"
-        sub={`How Pegasus works for ${client.name}: patching, the OCI Console link and start order. Email is shared by every customer. Jira and ServiceNow are under Integrations.`} />
+        sub={`How Pegasus works for ${client.name}: patching, monitoring alarms, the OCI Console link and start order. Email is shared by every customer. Jira and ServiceNow are under Integrations.`} />
       {ps.error && <Banner tone="error">{ps.error}</Banner>}
       {view}
       <div className="grid grid-cols-1 gap-5 @6xl:grid-cols-2">
         {ps.loading ? <Panel><Loading /></Panel> : ps.data && <PatchPanel cid={cid} s={ps.data} run={run} onSaved={ps.setData} />}
         <OciPanel client={client} run={run} />
+        <div className="@6xl:col-span-2">
+          <AlarmRulesPanel cid={cid} data={alarmRules} loading={alarmRulesLoading} canEdit={canEdit} run={run} onSaved={setAlarmRules} />
+        </div>
         {ps.data && <div className="@6xl:col-span-2"><TargetsPanel cid={cid} s={ps.data} run={run} onSaved={ps.setData} /></div>}
         <div className="@6xl:col-span-2"><StartOrderPanel client={client} run={run} /></div>
         <div className="@6xl:col-span-2"><MailPanel run={run} /></div>
@@ -92,6 +108,85 @@ function OciPanel({ client, run }) {
           {client.ociUrl && <a href={client.ociUrl} target="_blank" rel="noopener" className="text-[12px] text-accent hover:underline">Open the current link</a>}
         </SaveRow>
       </div>
+    </Panel>
+  );
+}
+
+const METRIC_LABEL = { cpu: "CPU (%)", mem: "Memory (%)", disk: "Disk (%)" };
+
+function AlarmRulesPanel({ cid, data, loading, canEdit, run, onSaved }) {
+  const [rules, setRules] = useState([]);
+  const [sla, setSla] = useState({ prod: 99.9, nonprod: 99.0 });
+  const [busy, save] = useSaver(run);
+
+  useEffect(() => {
+    if (!data) return;
+    setRules((data.rules || []).map((r) => ({ ...r })));
+    setSla({ prod: data.sla?.prod ?? 99.9, nonprod: data.sla?.nonprod ?? 99.0 });
+  }, [data]);
+
+  const setRule = (idx, key, val) => {
+    setRules((prev) => prev.map((r, i) => (i === idx ? { ...r, [key]: val === "" ? null : Number(val) } : r)));
+  };
+
+  return (
+    <Panel>
+      <PanelHead icon={BellRing} title="Alarm thresholds and SLA targets" meta="Thresholds that open Pegasus alarms, and monthly uptime SLA targets per tier" />
+      {loading ? <Loading /> : !data ? (
+        <p className="px-5 pb-5 text-[12.5px] text-muted/80">Alarm rules aren't available yet.</p>
+      ) : (
+        <div className="space-y-4 px-5 pb-5">
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12.5px]">
+              <thead className="text-left text-[11px] uppercase tracking-[0.1em] text-muted/70">
+                <tr>
+                  <th className="pb-2 pr-3 font-medium">Metric</th>
+                  <th className="pb-2 pr-3 font-medium">Warning</th>
+                  <th className="pb-2 pr-3 font-medium">Critical</th>
+                  <th className="pb-2 font-medium">Duration (min)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rules.map((r, i) => (
+                  <tr key={r.metric} className="border-t border-fg/[0.06]">
+                    <td className="py-2 pr-3 font-medium text-fg">{METRIC_LABEL[r.metric] || r.metric}</td>
+                    <td className="py-2 pr-3">
+                      <input type="number" min={0} max={100} step="0.1" aria-label={`${r.metric} warning threshold`}
+                        disabled={!canEdit} className={cx(inputCls, "h-9 w-28 tabular")}
+                        value={r.warn ?? ""} onChange={(e) => setRule(i, "warn", e.target.value)} placeholder="—" />
+                    </td>
+                    <td className="py-2 pr-3">
+                      <input type="number" min={0} max={100} step="0.1" aria-label={`${r.metric} critical threshold`}
+                        disabled={!canEdit} className={cx(inputCls, "h-9 w-28 tabular")}
+                        value={r.crit ?? ""} onChange={(e) => setRule(i, "crit", e.target.value)} placeholder="—" />
+                    </td>
+                    <td className="py-2">
+                      <input type="number" min={0} max={1440} aria-label={`${r.metric} duration in minutes`}
+                        disabled={!canEdit} className={cx(inputCls, "h-9 w-28 tabular")}
+                        value={r.for_minutes ?? 0} onChange={(e) => setRule(i, "for_minutes", e.target.value)} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Production SLA target (%)" hint="e.g. 99.9">
+              <input type="number" min={0} max={100} step="0.01" disabled={!canEdit} className={cx(inputCls, "tabular")}
+                value={sla.prod} onChange={(e) => setSla((s) => ({ ...s, prod: e.target.value === "" ? "" : Number(e.target.value) }))} />
+            </Field>
+            <Field label="Non-production SLA target (%)" hint="e.g. 99.0">
+              <input type="number" min={0} max={100} step="0.01" disabled={!canEdit} className={cx(inputCls, "tabular")}
+                value={sla.nonprod} onChange={(e) => setSla((s) => ({ ...s, nonprod: e.target.value === "" ? "" : Number(e.target.value) }))} />
+            </Field>
+          </div>
+          {canEdit ? (
+            <SaveRow busy={busy} onSave={() => save(async () => onSaved(await put(`/api/clients/${cid}/alarm-rules`, { rules, sla })), "Alarm rules and SLA targets saved.")} />
+          ) : (
+            <p className="text-[12px] text-muted/80">Read-only for viewers.</p>
+          )}
+        </div>
+      )}
     </Panel>
   );
 }
