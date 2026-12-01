@@ -1,9 +1,10 @@
 // Monitoring on live data: host metrics (CPU, memory, disk), domain states, connector health,
 // TLS certificates, and recent failed jobs per customer.
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing } from "lucide-react";
+import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing, Cloud, Radio, ArrowRight, Settings2 } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, Pill, PageHeader, Drawer, Field, inputCls, StateDot, TierTag, Segmented } from "../kit.jsx";
+import { useShell } from "../App.jsx";
 import { get, post, put } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
 import JobConsole from "../parts/JobConsole.jsx";
@@ -26,11 +27,13 @@ export default function LiveMonitoring() {
 
 function ClientMonitoring({ client }) {
   const cid = client.id;
+  const { go } = useShell();
   const { checkAll, me } = useLive();
   const canOperate = me?.roleId !== "viewer";
   const certs = useGet(`/api/clients/${cid}/certs`, { every: 30000 });
   const [usage, setUsage] = useState(null);
   const [usageLoading, setUsageLoading] = useState(true);
+  const [sourceInfo, setSourceInfo] = useState(null);
   const [alarmState, setAlarmState] = useState("open");
   const [alarms, setAlarms] = useState(null);
   const [alarmsLoading, setAlarmsLoading] = useState(true);
@@ -86,6 +89,14 @@ function ClientMonitoring({ client }) {
     return () => { stop = true; clearInterval(id); };
   }, [cid, alarmState]);
 
+  useEffect(() => {
+    let stop = false;
+    get(`/api/clients/${cid}/monitoring/source`)
+      .then((d) => { if (!stop) setSourceInfo(d); })
+      .catch(() => { if (!stop) setSourceInfo(null); });
+    return () => { stop = true; };
+  }, [cid]);
+
   const hosts = usage?.hosts || [];
   const activeHost = useMemo(() => {
     if (!hosts.length) return null;
@@ -140,6 +151,9 @@ function ClientMonitoring({ client }) {
         <Stat icon={Lock} label="Certificates" value={c ? `${certRows.length - certBad.length} of ${certRows.length} fine` : "…"} bad={certBad.length > 0} foot={c?.checked ? `checked ${ago(c.checked)}` : "not checked yet"} />
         <Stat icon={History} label="Failed jobs" value={String(failed.length)} bad={failed.length > 0} foot="among the latest 25" />
       </div>
+
+      {/* Data-source panel */}
+      {sourceInfo && <DataSourcePanel source={sourceInfo} canOperate={canOperate} onConfigure={() => go("settings")} />}
 
       {/* Host metrics chart & tiles */}
       <div className="mb-5 space-y-4">
@@ -306,6 +320,34 @@ function ClientMonitoring({ client }) {
       <CertAddresses open={editing} onClose={() => setEditing(false)} cid={cid} data={c} onSaved={() => { setEditing(false); certs.reload(); }} run={run} />
       <JobConsole job={job} onClose={() => setJob(null)} />
     </div>
+  );
+}
+
+function DataSourcePanel({ source, canOperate, onConfigure }) {
+  const connectors = source.connectors || [];
+  const envs = source.envs || [];
+  const needsUpdate = connectors.some((x) => x.version_ok === false);
+  const lastSample = connectors.map((x) => x.last_sample).filter(Boolean).sort().pop() || null;
+  const ociEnvs = envs.filter((e) => e.oci_ok).length;
+  return (
+    <Panel className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4">
+      <div className="flex flex-wrap items-center gap-2.5 text-[12.5px]">
+        <span className="grid size-8 place-items-center rounded-xl bg-fg/[0.04] text-muted ring-1 ring-fg/10"><Cloud className="size-4" /></span>
+        <span className="font-medium text-fg">OCI Monitoring API</span>
+        <ArrowRight className="size-3.5 text-muted/60" />
+        <span className="grid size-8 place-items-center rounded-xl bg-fg/[0.04] text-muted ring-1 ring-fg/10"><Cable className="size-4" /></span>
+        <span className="font-medium text-fg">Connector</span>
+        <ArrowRight className="size-3.5 text-muted/60" />
+        <span className="grid size-8 place-items-center rounded-xl bg-accent/15 text-accent ring-1 ring-accent/40"><Radio className="size-4" /></span>
+        <span className="font-medium text-fg">Pegasus</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-[12px] text-muted @4xl:ml-auto">
+        <span>Last sample: <span className="text-fg">{lastSample ? ago(lastSample) : "not yet"}</span></span>
+        {envs.length > 0 && <span>OCI: <span className="text-fg">{ociEnvs} of {envs.length} env{envs.length === 1 ? "" : "s"}</span></span>}
+        {needsUpdate && <Pill tone="orange">Update connector</Pill>}
+        {canOperate && <Button size="sm" variant="ghost" icon={Settings2} onClick={onConfigure}>Configure</Button>}
+      </div>
+    </Panel>
   );
 }
 

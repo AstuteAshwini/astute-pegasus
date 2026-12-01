@@ -8,7 +8,7 @@
 import { useEffect, useState } from "react";
 import { Settings2, HardDrive, Target, Cloud, ListOrdered, Mail, Plus, Trash2, Check, Loader2, Send, BellRing } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
-import { Panel, PanelHead, Button, PageHeader, Field, inputCls, Segmented, Toggle } from "../kit.jsx";
+import { Panel, PanelHead, Button, PageHeader, Field, inputCls, Segmented, Toggle, Pill, TierTag } from "../kit.jsx";
 import { get, put, post } from "../../api/client.js";
 import { useLive } from "../../api/live.jsx";
 import { useClient, useGet, useNotice, Loading, NoClient, Banner } from "../liveKit.jsx";
@@ -51,6 +51,9 @@ function ClientSettings({ client }) {
         <OciPanel client={client} run={run} />
         <div className="@6xl:col-span-2">
           <AlarmRulesPanel cid={cid} data={alarmRules} loading={alarmRulesLoading} canEdit={canEdit} run={run} onSaved={setAlarmRules} />
+        </div>
+        <div className="@6xl:col-span-2">
+          <OciMonitoringPanel client={client} canEdit={canEdit} run={run} />
         </div>
         {ps.data && <div className="@6xl:col-span-2"><TargetsPanel cid={cid} s={ps.data} run={run} onSaved={ps.setData} /></div>}
         <div className="@6xl:col-span-2"><StartOrderPanel client={client} run={run} /></div>
@@ -108,6 +111,107 @@ function OciPanel({ client, run }) {
           {client.ociUrl && <a href={client.ociUrl} target="_blank" rel="noopener" className="text-[12px] text-accent hover:underline">Open the current link</a>}
         </SaveRow>
       </div>
+    </Panel>
+  );
+}
+
+function OciMonitoringPanel({ client, canEdit, run }) {
+  const cid = client.id;
+  const [source, setSource] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [compartments, setCompartments] = useState({});
+  const [savingEnv, setSavingEnv] = useState(null);
+  const [testingEnv, setTestingEnv] = useState(null);
+  const [testResult, setTestResult] = useState({});
+
+  const loadSource = () => {
+    setLoading(true);
+    get(`/api/clients/${cid}/monitoring/source`)
+      .then((d) => {
+        setSource(d);
+        const map = {};
+        for (const e of d?.envs || []) map[e.env] = e.oci_compartment || "";
+        setCompartments(map);
+      })
+      .catch(() => setSource(null))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { loadSource(); }, [cid]);
+
+  const envRows = client.envs || [];
+  const sourceEnvMap = Object.fromEntries((source?.envs || []).map((e) => [e.env, e]));
+
+  const saveCompartment = async (envName) => {
+    setSavingEnv(envName);
+    await run(async () => {
+      await put(`/api/clients/${cid}/environments/${encodeURIComponent(envName)}/oci`, { compartment_id: (compartments[envName] || "").trim() });
+      loadSource();
+    }, `Saved OCI compartment for ${envName}.`);
+    setSavingEnv(null);
+  };
+
+  const testOci = async (envName) => {
+    setTestingEnv(envName);
+    try {
+      const r = await post(`/api/clients/${cid}/environments/${encodeURIComponent(envName)}/oci/test`, {});
+      setTestResult((prev) => ({ ...prev, [envName]: r }));
+      loadSource();
+    } catch (e) {
+      setTestResult((prev) => ({ ...prev, [envName]: { ok: false, detail: e.message } }));
+    } finally {
+      setTestingEnv(null);
+    }
+  };
+
+  return (
+    <Panel>
+      <PanelHead icon={Cloud} title="OCI Monitoring per environment" meta="Compartment OCID for CPU, memory and OCI alarm collection" />
+      {loading && !source ? <Loading /> : !envRows.length ? (
+        <p className="px-5 pb-5 text-[12.5px] text-muted/80">No environments yet.</p>
+      ) : (
+        <div className="divide-y divide-fg/[0.06] px-5 pb-5">
+          {envRows.map((e) => {
+            const se = sourceEnvMap[e.name];
+            const res = testResult[e.name];
+            return (
+              <div key={e.name} className="py-3.5 first:pt-1 last:pb-0">
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <span className="font-medium text-[13px] text-fg">{e.name}</span>
+                  <TierTag tier={e.tier} />
+                  {se?.oci_ok && <Pill tone="teal">OCI connected</Pill>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    aria-label={`OCI compartment OCID for ${e.name}`}
+                    disabled={!canEdit}
+                    className={cx(inputCls, "min-w-[260px] flex-1 font-mono text-[12px]")}
+                    value={compartments[e.name] ?? ""}
+                    onChange={(ev) => setCompartments((prev) => ({ ...prev, [e.name]: ev.target.value }))}
+                    placeholder="ocid1.compartment.oc1..…"
+                  />
+                  {canEdit && (
+                    <>
+                      <Button size="sm" variant="primary" icon={savingEnv === e.name ? Loader2 : Check} disabled={savingEnv === e.name} onClick={() => saveCompartment(e.name)}>
+                        Save
+                      </Button>
+                      <Button size="sm" icon={testingEnv === e.name ? Loader2 : Send} disabled={testingEnv === e.name} onClick={() => testOci(e.name)}>
+                        Test OCI access
+                      </Button>
+                    </>
+                  )}
+                </div>
+                {res && (
+                  <p className={cx("mt-1.5 text-[12px]", res.ok ? "text-accent" : "text-risk")}>
+                    {res.detail || (res.ok ? "OCI access verified." : "OCI access check failed.")}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+          {!canEdit && <p className="pt-3 text-[12px] text-muted/80">Read-only for viewers.</p>}
+        </div>
+      )}
     </Panel>
   );
 }
