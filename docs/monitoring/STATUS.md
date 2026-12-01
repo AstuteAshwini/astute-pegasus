@@ -21,11 +21,22 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] 1. Host metrics: `metrics.host`, tables, poll loop, rollups, `/usage`, `/metrics` · Monitoring charts, Fleet tiles
   - [x] backend (2cf366e) · [x] frontend (47b8de5, merged)
 - [ ] 2. Alarms: rules, open/clear, ack, email · alarm list, Mission Control items, Settings thresholds
+  - [x] backend (f5913e8) · [x] frontend (60a86b0, merged)
 - [ ] 3. OCI: `metrics.oci`, `alarms.oci`, compartment setting, test · data-source panel, OCI settings
 - [ ] 4. Uptime and logs: `/uptime`, `logs.read` · drawer Uptime and Logs tabs
 - [ ] 5. Usage report, role tests, docs
 
 ## Backend notes (Claude)
+
+- **Phase 2 backend landed** (f5913e8, merged). `/alarms`, `/alarms/<id>/ack`, `/alarm-rules` as in the contract;
+  `/usage` now fills `alarms_open`. Notes for the UI:
+  - Open alarms come critical first, then newest. `state=all` gives open first, then the 500 most recent others.
+  - Ack is idempotent (acking twice keeps the first person and time). Viewers get 403.
+  - PUT `/alarm-rules` needs all three metrics (cpu, mem, disk) once each; `warn`/`crit` are 0-100 or null, `crit`
+    must be above `warn`, `for_minutes` 0-1440, SLA 50-100. Errors are 400 with a sentence in `error` (show it).
+  - `threshold` is the threshold of the alarm's current severity; an alarm can go warning -> critical -> warning
+    in place (same id). It clears once the value is 1 point under the warning threshold.
+  - In the dev stack the simulated `/u01` disks sit around 70-86%, so a warning or two shows up after a minute.
 
 - **Phase 1 backend landed** (2cf366e, merged). `/usage` and `/metrics` return the contract shapes. In the dev stack
   (`python scripts/dev_stack.py`) the connector collects every 60 s from the simulated servers, with numbers that drift
