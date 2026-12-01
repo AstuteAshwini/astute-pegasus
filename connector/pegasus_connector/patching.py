@@ -18,6 +18,7 @@ Operations
   host.reboot    reboot only if Linux says it's needed, then wait until the server is back
   tls.check      the certificates listed addresses serve, and when they expire (read-only; certs.py)
   metrics.host   CPU, memory, load and disk use of a server (read-only; monitoring.py)
+  metrics.oci / alarms.oci   a compartment's metrics and firing alarms from OCI Monitoring (read-only)
 """
 import base64
 import hashlib

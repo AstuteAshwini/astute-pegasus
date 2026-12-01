@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from . import __version__, patching, policy as local_policy, protocol, updater
+from . import __version__, monitoring, patching, policy as local_policy, protocol, updater
 from .operations import OperationError, SSHRunner, build, check_target, parse_levels
 
 API = "/api/connector/v1"
@@ -426,7 +426,8 @@ class Agent:
         """Report version, certificate and update state; take any update the control plane offers."""
         body = {"version": __version__, "update": self.update_state,
                 "certificate_days_left": round(self.cert_days_left() or 0, 1),
-                "can_update": bool(updater.RELEASE_KEYS), "started_at": self.started_at}
+                "can_update": bool(updater.RELEASE_KEYS), "started_at": self.started_at,
+                "capabilities": {"oci_sdk": monitoring.sdk_available(self.cfg)}}
         r = self.post("/heartbeat", body)
         if r.status_code != 200:
             return
