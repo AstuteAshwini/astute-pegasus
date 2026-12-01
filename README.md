@@ -1,7 +1,7 @@
 # Astute Pegasus
 
-PeopleSoft environment operations: start/stop, patch posture, CPU patching with change approval, and SSH access,
-for environments on OCI, Azure, AWS or on-prem.
+PeopleSoft environment operations: start/stop, patch posture, CPU patching with change approval, SSH access, and
+monitoring (server usage, alarms, uptime against SLA, logs), for environments on OCI, Azure, AWS or on-prem.
 
 | Folder | What it is |
 |---|---|
@@ -10,7 +10,9 @@ for environments on OCI, Azure, AWS or on-prem.
 | `control-plane/frontend/` | The redesigned UI (Mission Control), served at `/next/` beside the current page. See its README. |
 | `connector/` | The agent each client runs in their own network. Outbound HTTPS only, keys stay with the client. |
 | `tests/` | End-to-end tests: real control plane and connector, simulated PeopleSoft servers. |
+| `scripts/dev_stack.py` | The whole of Pegasus on a laptop (control plane, connector, simulated servers, stand-ins for Oracle, Jira and OCI Monitoring) for UI work. |
 | `scripts/demo_servers.py` | Runs a connector against simulated servers, for demos. |
+| `docs/monitoring/` | Monitoring: the API contract, build status, and the customer's OCI setup guide. |
 | `scripts/connector_release.py` | Creates the release key and builds signed connector releases. |
 
 ```bash

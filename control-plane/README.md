@@ -97,6 +97,40 @@ that one domain only; the environment's **Start all** / **Stop all** keep the sa
 automatic checks are read-only, run beside anything else the connector is doing, don't block start/stop or patching,
 and are left out of Recent jobs. They need the client's connector to be online.
 
+## Monitoring
+
+Pegasus collects server usage itself, through the client's connector (still outbound-only): CPU, memory, load and
+disk on every server in the inventory, every minute (`PEGASUS_MONITOR_EVERY`, seconds; `0` turns it off).
+
+* **Host metrics** (`metrics.host`, connector 0.10.0+): the connector reads `/proc/stat` (two samples a second
+  apart), `/proc/meminfo`, `/proc/loadavg`, `/proc/diskstats` and `df -P` on `/u01`, `/` and `PS_CFG_HOME` over SSH.
+  Read-only, so it runs under a read-only local policy. Disk use always comes from here.
+* **OCI Monitoring** (`metrics.oci`, `alarms.oci`, connector 0.11.0+ with the OCI SDK): for environments with a
+  compartment OCID set (Settings), the connector calls the OCI Monitoring API inside the client's tenancy as its own
+  instance (instance principal): one MQL query per metric per compartment on `oci_computeagent`, and the alarms that
+  are FIRING. OCI's CPU and memory are preferred for instances whose display name matches the inventory host name;
+  FIRING OCI alarms show up as alarms with source "oci". Setup for the client:
+  [docs/monitoring/CUSTOMER_OCI_SETUP.md](../docs/monitoring/CUSTOMER_OCI_SETUP.md).
+* **Storage**: raw samples for 48 hours; 5-minute averages and maxima for 7 days, hourly for 90 days, daily for
+  13 months (`monitoring.py`). The loop also rolls up and cleans up. A lease in SQLite (`locks`) keeps it to one
+  process when several share the data folder.
+* **The loop is light**: one job a minute per client, addressed to one online connector that's new enough and isn't
+  running a change (stop, start, patching...). If the last round hasn't finished, that minute is skipped rather than
+  queued. No approval or ticket checks; these jobs stay out of Recent jobs and are deleted after an hour.
+* **Alarms**: per client thresholds (Settings; defaults CPU 85% for 10 minutes, memory 90% for 10 minutes, disk 85%
+  warning and 95% critical). One alarm per server, metric and mount, escalated or cleared in place; it clears once the
+  value is a point under the warning threshold. Operators acknowledge (audited). Opening an alarm emails the
+  client's operators and admins when email is set up.
+* **Uptime**: from the domain status history (status checks, starts, stops, patching), against the SLA target per
+  tier (defaults: prod 99.9%, non-prod 99.0%). Stops Pegasus was asked to do are planned and don't count.
+* **Logs**: operators can read the last lines (up to 1000) of an environment's application server, Tuxedo, process
+  scheduler and web server logs. The connector only reads that fixed list, under `PS_CFG_HOME`, as the PeopleSoft
+  owner. Every read is audited, and the text is kept for a day.
+* **Usage report**: a monthly CSV per client (average and peak CPU and memory, peak disk, uptime per server).
+
+The endpoints are in [docs/monitoring/API_CONTRACT.md](../docs/monitoring/API_CONTRACT.md). Viewers see everything
+except logs; acknowledging, thresholds, OCI settings and logs need operator.
+
 ## Clear cache
 
 **Clear cache** (per environment on the Overview tab, or per domain) stops the domains in the safe order (web,

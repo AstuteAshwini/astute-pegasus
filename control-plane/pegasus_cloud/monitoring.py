@@ -281,7 +281,9 @@ def put_rules(c, cid, clean, who, now=None):
 # ---------------------------------------------------------------- alarms: open, escalate, clear
 def alarm_view(r):
     return {"id": r["id"], "severity": r["severity"], "title": r["title"], "env": r["env"], "host": r["host"],
-            "metric": r["metric"], "value": r1(r["value"]), "threshold": r["threshold"], "source": r["source"],
+            "metric": r["metric"], "value": r1(r["value"]), "source": r["source"],
+            "threshold": None if r["threshold"] is None else (int(r["threshold"]) if r["threshold"] == int(r["threshold"])
+                                                               else r["threshold"]),
             "state": r["state"], "first_seen": isoz(r["first_seen"]), "last_seen": isoz(r["last_seen"]),
             "cleared_at": isoz(r["cleared_at"]), "acked_by": r["acked_by"], "acked_at": isoz(r["acked_at"])}
 
@@ -482,3 +484,28 @@ def store_daily(c, cid, env, days, now, today):
                       "observed_seconds=excluded.observed_seconds, down_seconds=excluded.down_seconds, "
                       "uptime_pct=excluded.uptime_pct, computed_at=excluded.computed_at",
                       (cid, env, d["date"], d["observed"], d["down"], d["uptime_pct"], now))
+
+
+# ---------------------------------------------------------------- monthly usage report
+def month_bounds(month):
+    """'2026-11' -> (start, end) epoch seconds (UTC). Raises ValueError."""
+    y, m = (int(x) for x in month.split("-"))
+    if not (2000 <= y <= 2100 and 1 <= m <= 12) or len(month) != 7:
+        raise ValueError("month must look like 2026-11")
+    start = dt.datetime(y, m, 1, tzinfo=dt.timezone.utc)
+    end = dt.datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=dt.timezone.utc)
+    return start.timestamp(), end.timestamp()
+
+
+def month_usage(c, cid, start, end):
+    """{host: {"cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct"}} from the daily rollups in [start, end)."""
+    out = {}
+    for r in c.execute("SELECT host, metric, SUM(avg * n) / SUM(n) a, MAX(max) m FROM metric_rollups WHERE client_id=? "
+                       "AND step=86400 AND t>=? AND t<? AND metric IN ('cpu','mem','disk') GROUP BY host, metric",
+                       (cid, start, end)):
+        h = out.setdefault(r["host"], {})
+        if r["metric"] == "disk":
+            h["disk_max_pct"] = r1(r["m"])
+        else:
+            h[f"{r['metric']}_avg"], h[f"{r['metric']}_max"] = r1(r["a"]), r1(r["m"])
+    return out

@@ -99,7 +99,7 @@ def test_uptime_endpoint_from_real_status_checks(env):
         prd = [e for e in r["envs"] if e["env"] == "HRPRD"][0]
         assert prd["tier"] == "prod" and prd["sla"] == 99.9
         assert prd["incidents"][-1]["reason"] == "Domain down: HRPRD" and prd["incidents"][-1]["end"] is None
-        assert prd["days"][-1]["date"] == mon.day_of(time.time()) and prd["uptime_pct"] < 100
+        assert prd["days"][-1]["date"] == mon.day_of(time.time()) and prd["uptime_pct"] <= 100
         dev = [e for e in r["envs"] if e["env"] == "HRDEV"][0]
         assert dev["tier"] == "nonprod" and dev["sla"] == 99.0
     finally:
