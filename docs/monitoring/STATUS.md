@@ -104,6 +104,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- Visual fixes (`e11794d`): `MetricChart.jsx` renders fixed-height plots (`160px` mobile / `220px` desktop) with HTML `11px` axis/alarm labels and deduplicated time-axis ticks (with dates for 7d or midnight-crossing spans); `App.jsx` shows real browser local time in live mode and collapses the rail + compacts the header at `390px` phone width; `LiveMonitoring.jsx` constrains the month picker to `175px`.
 - Phase 6 landed (`2f04173`): `LiveMonitoring.jsx` and `EnvDrawer.jsx` add Disk activity (Throughput/IOPS toggle, read/write) and Network traffic (in/out) dual-line charts via `DualSeriesChart` + `useHostTraffic`, with base-1024 byte/s and IOPS formatting, legends, and calm null/empty states; `HostTile` shows current Disk R/W and Net In/Out.
 - (Claude, 2026-12-01, at Rujul's request) Logs are now open to every signed-in person of the client, viewers
   included: both logs endpoints and log jobs allow viewers. I removed the viewer gate from `LiveLogsTab` in
