@@ -114,7 +114,6 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 ## Decisions (approved by Rujul for now, to confirm with the lead architect)
 
 - Logs: every signed-in person can read them (Astute's staff are mostly operators and need them). Reads stay audited.
-- Customer OCI setup: done by Astute staff for each customer.
 
 Built as below. Rujul approved these defaults on 2026-12-01; they still need the lead architect's sign-off.
 
