@@ -31,6 +31,18 @@ export default function SignIn() {
   const [enroll, setEnroll] = useState(null); // { secret, uri }
   const [codes, setCodes] = useState(DEMO_CODES);
   const [copied, setCopied] = useState(false);
+  const [showAdminPw, setShowAdminPw] = useState(false);
+
+  useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    const ssoErr = qs.get("sso_error");
+    if (ssoErr) {
+      setErr(ssoErr);
+      qs.delete("sso_error");
+      const s = qs.toString();
+      window.history.replaceState(null, "", window.location.pathname + (s ? `?${s}` : "") + window.location.hash);
+    }
+  }, []);
 
   const finish = async () => {
     if (live) await reloadSession();
@@ -124,22 +136,43 @@ export default function SignIn() {
                   <Button type="submit" variant="primary" size="lg" className="w-full" iconRight={busy ? Loader2 : ArrowRight} disabled={busy}>Create admin account</Button>
                 </div>
               )}
-              {step === "password" && (
-                <div className="space-y-4">
-                  <h2 className="font-display text-[28px] font-extrabold">Sign in to Pegasus</h2>
-                  {nextRoute && <p className="rounded-lg border border-accent/30 bg-accent/[0.06] px-3 py-2 text-[12.5px] text-fg">You opened a link from a change ticket. After signing in you'll go straight to <b className="font-medium">{nextRoute.split("?")[0].split("/").slice(1).join(" · ") || nextRoute}</b>.</p>}
-                  {(!live || session?.google) && <>
-                    <a href={live ? "/api/sso/google/start" : undefined} className="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-fg/15 bg-fg/[0.04] text-[14px] hover:bg-fg/[0.08]">
-                      <span className="grid size-5 place-items-center rounded-full bg-white font-display text-[12px] font-bold text-navy">G</span>Sign in with Google
-                    </a>
-                    <div className="flex items-center gap-3 text-[11.5px] text-muted/70"><span className="h-px flex-1 bg-fg/10" />or with a password<span className="h-px flex-1 bg-fg/10" /></div>
-                  </>}
-                  <Field label="Email"><input className={inputCls} type="email" autoComplete="username" autoFocus {...(live ? { value: f.email, onChange: set("email") } : { defaultValue: "arvind@beastute.com" })} /></Field>
-                  <Field label="Password" hint="12 characters or more."><input className={inputCls} type="password" autoComplete="current-password" {...(live ? { value: f.password, onChange: set("password") } : { defaultValue: "••••••••••••••" })} /></Field>
-                  {!live && <label className="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} className="accent-[#0B89A1]" />Show the first-time setup (temporary password)</label>}
-                  <Button type="submit" variant="primary" size="lg" className="w-full" iconRight={busy ? Loader2 : ArrowRight} disabled={busy}>Continue</Button>
-                </div>
-              )}
+              {step === "password" && (() => {
+                const adminsOnly = live && session?.google && session?.password_signin === "admins";
+                const showPw = !adminsOnly || showAdminPw;
+                return (
+                  <div className="space-y-4">
+                    <h2 className="font-display text-[28px] font-extrabold">Sign in to Pegasus</h2>
+                    {nextRoute && <p className="rounded-lg border border-accent/30 bg-accent/[0.06] px-3 py-2 text-[12.5px] text-fg">You opened a link from a change ticket. After signing in you'll go straight to <b className="font-medium">{nextRoute.split("?")[0].split("/").slice(1).join(" · ") || nextRoute}</b>.</p>}
+                    {(!live || session?.google) && (
+                      <>
+                        <a href={live ? "/api/sso/google/start" : undefined}
+                          className="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-fg/15 bg-white text-[14px] font-medium text-navy shadow-sm transition hover:bg-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                          <GoogleMark />
+                          Sign in with Google
+                        </a>
+                        {adminsOnly ? (
+                          <div className="text-center">
+                            <button type="button" onClick={() => setShowAdminPw((v) => !v)}
+                              className="text-[12px] text-muted/80 underline-offset-4 hover:text-fg hover:underline">
+                              {showAdminPw ? "Hide admin sign-in" : "Admin sign-in"}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-3 text-[11.5px] text-muted/70"><span className="h-px flex-1 bg-fg/10" />or with a password<span className="h-px flex-1 bg-fg/10" /></div>
+                        )}
+                      </>
+                    )}
+                    {showPw && (
+                      <>
+                        <Field label="Email"><input className={inputCls} type="email" autoComplete="username" autoFocus={!adminsOnly} {...(live ? { value: f.email, onChange: set("email") } : { defaultValue: "arvind@beastute.com" })} /></Field>
+                        <Field label="Password" hint="12 characters or more."><input className={inputCls} type="password" autoComplete="current-password" {...(live ? { value: f.password, onChange: set("password") } : { defaultValue: "••••••••••••••" })} /></Field>
+                        {!live && <label className="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} className="accent-[#0B89A1]" />Show the first-time setup (temporary password)</label>}
+                        <Button type="submit" variant={adminsOnly ? "secondary" : "primary"} size="lg" className="w-full" iconRight={busy ? Loader2 : ArrowRight} disabled={busy}>Continue</Button>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
               {step === "code" && (
                 <div className="space-y-4">
                   <h2 className="font-display text-[28px] font-extrabold">Enter your code</h2>
@@ -187,6 +220,17 @@ export default function SignIn() {
         </form>
       </div>
     </div>
+  );
+}
+
+function GoogleMark() {
+  return (
+    <svg className="size-4.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+    </svg>
   );
 }
 

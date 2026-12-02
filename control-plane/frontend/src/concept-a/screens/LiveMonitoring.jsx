@@ -230,6 +230,12 @@ function ClientMonitoring({ client }) {
                       <Pill tone={crit ? "orange" : "apricot"}>{a.severity}</Pill>
                       <Pill tone="neutral">{a.source}</Pill>
                       {a.state !== "open" && <Pill tone="teal">{a.state}</Pill>}
+                      {a.ticket && (
+                        <a href={a.ticket.url} target="_blank" rel="noopener"
+                          className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 font-mono text-[11px] font-medium text-accent hover:underline">
+                          {a.ticket.key}<ExternalLink className="size-3" />
+                        </a>
+                      )}
                     </div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted/80">
                       <span>{a.env} · <span className="font-mono">{a.host}</span></span>
@@ -237,12 +243,20 @@ function ClientMonitoring({ client }) {
                       <span>first {fmtTime(a.first_seen)} · last {ago(a.last_seen)}</span>
                       {a.acked_by && <span>acked by {a.acked_by} ({ago(a.acked_at)})</span>}
                     </div>
+                    {a.ticket_error && <div className="mt-1 text-[11.5px] text-risk">{a.ticket_error}</div>}
                   </div>
-                  {canOperate && isOpen && !a.acked_by && (
-                    <Button size="sm" onClick={() => run(async () => { await post(`/api/clients/${cid}/alarms/${a.id}/ack`, {}); await loadAlarms(alarmState); }, "Alarm acknowledged.")}>
-                      Acknowledge
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canOperate && !a.ticket && (
+                      <Button size="sm" onClick={() => run(async () => { const r = await post(`/api/clients/${cid}/alarms/${a.id}/ticket`, {}); await loadAlarms(alarmState); return r; }, (r) => `Ticket ${r?.ticket?.key || ""} created.`)}>
+                        Create ticket
+                      </Button>
+                    )}
+                    {canOperate && isOpen && !a.acked_by && (
+                      <Button size="sm" onClick={() => run(async () => { await post(`/api/clients/${cid}/alarms/${a.id}/ack`, {}); await loadAlarms(alarmState); }, "Alarm acknowledged.")}>
+                        Acknowledge
+                      </Button>
+                    )}
+                  </div>
                 </div>
               );
             })}

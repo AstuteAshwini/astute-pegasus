@@ -11,6 +11,7 @@ import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, PageHeader, Field, inputCls, Segmented, Toggle, Pill, TierTag } from "../kit.jsx";
 import { get, put, post } from "../../api/client.js";
 import { useLive } from "../../api/live.jsx";
+import { useShell } from "../App.jsx";
 import { useClient, useGet, useNotice, Loading, NoClient, Banner } from "../liveKit.jsx";
 
 const ZONES = (() => { try { return Intl.supportedValuesOf("timeZone"); } catch { return ["UTC", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"]; } })();
@@ -50,7 +51,7 @@ function ClientSettings({ client }) {
         {ps.loading ? <Panel><Loading /></Panel> : ps.data && <PatchPanel cid={cid} s={ps.data} run={run} onSaved={ps.setData} />}
         <OciPanel client={client} run={run} />
         <div className="@6xl:col-span-2">
-          <AlarmRulesPanel cid={cid} data={alarmRules} loading={alarmRulesLoading} canEdit={canEdit} run={run} onSaved={setAlarmRules} />
+          <AlarmRulesPanel cid={cid} client={client} data={alarmRules} loading={alarmRulesLoading} canEdit={canEdit} run={run} onSaved={setAlarmRules} />
         </div>
         <div className="@6xl:col-span-2">
           <OciMonitoringPanel client={client} canEdit={canEdit} run={run} />
@@ -254,28 +255,91 @@ function OciMonitoringPanel({ client, canEdit, run }) {
 
 const METRIC_LABEL = { cpu: "CPU (%)", mem: "Memory (%)", disk: "Disk (%)" };
 
-function AlarmRulesPanel({ cid, data, loading, canEdit, run, onSaved }) {
+function validateAlarmSettings(rules, overrides) {
+  const checkRow = (r, label) => {
+    for (const [k, name] of [["warn", "warning"], ["crit", "critical"]]) {
+      if (r[k] != null && (Number.isNaN(r[k]) || r[k] < 1 || r[k] > 100)) {
+        return `${label}: ${name} must be between 1 and 100.`;
+      }
+    }
+    if (r.warn != null && r.crit != null && r.warn >= r.crit) {
+      return `${label}: warning must be below critical.`;
+    }
+    const fm = r.for_minutes ?? 0;
+    if (!Number.isInteger(fm) || fm < 0 || fm > 120) {
+      return `${label}: duration must be a whole number from 0 to 120 minutes.`;
+    }
+    return "";
+  };
+  for (const r of rules) {
+    const err = checkRow(r, METRIC_LABEL[r.metric] || r.metric);
+    if (err) return err;
+  }
+  const seen = new Set();
+  for (const o of overrides) {
+    if (!o.env) return "Select an environment for every override.";
+    const key = `${o.env}|${o.metric}`;
+    if (seen.has(key)) return `${o.env}: ${o.metric} is overridden more than once.`;
+    seen.add(key);
+    const err = checkRow(o, `${o.env} ${o.metric}`);
+    if (err) return err;
+  }
+  return "";
+}
+
+function AlarmRulesPanel({ cid, client, data, loading, canEdit, run, onSaved }) {
+  const { go } = useShell();
   const [rules, setRules] = useState([]);
   const [sla, setSla] = useState({ prod: 99.9, nonprod: 99.0 });
+  const [overrides, setOverrides] = useState([]);
+  const [tickets, setTickets] = useState({ enabled: false, severities: ["critical"], system: "jira" });
   const [busy, save] = useSaver(run);
 
   useEffect(() => {
     if (!data) return;
     setRules((data.rules || []).map((r) => ({ ...r })));
     setSla({ prod: data.sla?.prod ?? 99.9, nonprod: data.sla?.nonprod ?? 99.0 });
+    setOverrides((data.overrides || []).map((o) => ({ ...o })));
+    setTickets({
+      enabled: !!data.tickets?.enabled,
+      severities: data.tickets?.severities?.length ? data.tickets.severities : ["critical"],
+      system: data.tickets?.system || data.ticketing?.system || "jira",
+    });
   }, [data]);
 
   const setRule = (idx, key, val) => {
     setRules((prev) => prev.map((r, i) => (i === idx ? { ...r, [key]: val === "" ? null : Number(val) } : r)));
   };
+  const setOverride = (idx, key, val) => {
+    setOverrides((prev) => prev.map((o, i) => (i === idx ? { ...o, [key]: key === "env" || key === "metric" ? val : (val === "" ? null : Number(val)) } : o)));
+  };
+  const toggleSev = (sev) => {
+    setTickets((t) => {
+      const has = t.severities.includes(sev);
+      const next = has ? t.severities.filter((s) => s !== sev) : [...t.severities, sev];
+      return { ...t, severities: next };
+    });
+  };
+
+  const envNames = (client?.envs || []).map((e) => e.name);
+  const overriddenEnvs = new Set(overrides.map((o) => o.env));
+  const defaultEnvs = envNames.filter((n) => !overriddenEnvs.has(n));
+  const ticketing = data?.ticketing || {};
+  const ticketConnected = !!ticketing.connected;
+  const validationErr = validateAlarmSettings(rules, overrides);
+
+  const ticketingSummary = ticketConnected
+    ? [ticketing.system === "servicenow" ? "ServiceNow" : "Jira", ticketing.project ? `project ${ticketing.project}` : null, "connected"].filter(Boolean).join(" · ")
+    : "Not connected";
 
   return (
     <Panel>
-      <PanelHead icon={BellRing} title="Alarm thresholds and SLA targets" meta="Thresholds that open Pegasus alarms, and monthly uptime SLA targets per tier" />
+      <PanelHead icon={BellRing} title="Alarm thresholds, SLA targets and tickets" meta="Client defaults, per-environment overrides, and automatic alarm tickets" />
       {loading ? <Loading /> : !data ? (
         <p className="px-5 pb-5 text-[12.5px] text-muted/80">Alarm rules aren't available yet.</p>
       ) : (
-        <div className="space-y-4 px-5 pb-5">
+        <div className="space-y-6 px-5 pb-5">
+          {/* Client defaults */}
           <div className="overflow-x-auto">
             <table className="w-full text-[12.5px]">
               <thead className="text-left text-[11px] uppercase tracking-[0.1em] text-muted/70">
@@ -291,17 +355,17 @@ function AlarmRulesPanel({ cid, data, loading, canEdit, run, onSaved }) {
                   <tr key={r.metric} className="border-t border-fg/[0.06]">
                     <td className="py-2 pr-3 font-medium text-fg">{METRIC_LABEL[r.metric] || r.metric}</td>
                     <td className="py-2 pr-3">
-                      <input type="number" min={0} max={100} step="0.1" aria-label={`${r.metric} warning threshold`}
+                      <input type="number" min={1} max={100} step="0.1" aria-label={`${r.metric} warning threshold`}
                         disabled={!canEdit} className={cx(inputCls, "h-9 w-28 tabular")}
                         value={r.warn ?? ""} onChange={(e) => setRule(i, "warn", e.target.value)} placeholder="—" />
                     </td>
                     <td className="py-2 pr-3">
-                      <input type="number" min={0} max={100} step="0.1" aria-label={`${r.metric} critical threshold`}
+                      <input type="number" min={1} max={100} step="0.1" aria-label={`${r.metric} critical threshold`}
                         disabled={!canEdit} className={cx(inputCls, "h-9 w-28 tabular")}
                         value={r.crit ?? ""} onChange={(e) => setRule(i, "crit", e.target.value)} placeholder="—" />
                     </td>
                     <td className="py-2">
-                      <input type="number" min={0} max={1440} aria-label={`${r.metric} duration in minutes`}
+                      <input type="number" min={0} max={120} aria-label={`${r.metric} duration in minutes`}
                         disabled={!canEdit} className={cx(inputCls, "h-9 w-28 tabular")}
                         value={r.for_minutes ?? 0} onChange={(e) => setRule(i, "for_minutes", e.target.value)} />
                     </td>
@@ -310,7 +374,80 @@ function AlarmRulesPanel({ cid, data, loading, canEdit, run, onSaved }) {
               </tbody>
             </table>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+
+          {/* Environment overrides */}
+          <div className="border-t border-fg/[0.06] pt-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[13px] font-semibold text-fg">Environment overrides</h3>
+                <p className="text-[11.5px] text-muted/80">
+                  {defaultEnvs.length ? `Using defaults: ${defaultEnvs.join(", ")}` : envNames.length ? "Every environment has at least one override." : "No environments yet."}
+                </p>
+              </div>
+              {canEdit && envNames.length > 0 && (
+                <Button size="sm" icon={Plus} onClick={() => setOverrides((o) => [...o, { env: envNames[0], metric: "cpu", warn: 85, crit: 95, for_minutes: 10 }])}>
+                  Add override
+                </Button>
+              )}
+            </div>
+            {overrides.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-[12.5px]">
+                  <thead className="text-left text-[11px] uppercase tracking-[0.1em] text-muted/70">
+                    <tr>
+                      <th className="pb-2 pr-2 font-medium">Environment</th>
+                      <th className="pb-2 pr-2 font-medium">Metric</th>
+                      <th className="pb-2 pr-2 font-medium">Warning</th>
+                      <th className="pb-2 pr-2 font-medium">Critical</th>
+                      <th className="pb-2 pr-2 font-medium">For (min)</th>
+                      <th className="pb-2 font-medium" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overrides.map((o, i) => (
+                      <tr key={i} className="border-t border-fg/[0.06]">
+                        <td className="py-1.5 pr-2">
+                          <select aria-label="Override environment" disabled={!canEdit} className={cx(inputCls, "h-9 min-w-[120px]")}
+                            value={o.env} onChange={(e) => setOverride(i, "env", e.target.value)}>
+                            {envNames.map((n) => <option key={n} value={n} className="bg-raised">{n}</option>)}
+                          </select>
+                        </td>
+                        <td className="py-1.5 pr-2">
+                          <select aria-label="Override metric" disabled={!canEdit} className={cx(inputCls, "h-9 min-w-[110px]")}
+                            value={o.metric} onChange={(e) => setOverride(i, "metric", e.target.value)}>
+                            {["cpu", "mem", "disk"].map((m) => <option key={m} value={m} className="bg-raised">{METRIC_LABEL[m]}</option>)}
+                          </select>
+                        </td>
+                        <td className="py-1.5 pr-2">
+                          <input type="number" min={1} max={100} step="0.1" aria-label="Override warning threshold" disabled={!canEdit}
+                            className={cx(inputCls, "h-9 w-24 tabular")} value={o.warn ?? ""} onChange={(e) => setOverride(i, "warn", e.target.value)} placeholder="—" />
+                        </td>
+                        <td className="py-1.5 pr-2">
+                          <input type="number" min={1} max={100} step="0.1" aria-label="Override critical threshold" disabled={!canEdit}
+                            className={cx(inputCls, "h-9 w-24 tabular")} value={o.crit ?? ""} onChange={(e) => setOverride(i, "crit", e.target.value)} placeholder="—" />
+                        </td>
+                        <td className="py-1.5 pr-2">
+                          <input type="number" min={0} max={120} aria-label="Override duration minutes" disabled={!canEdit}
+                            className={cx(inputCls, "h-9 w-24 tabular")} value={o.for_minutes ?? 0} onChange={(e) => setOverride(i, "for_minutes", e.target.value)} />
+                        </td>
+                        <td className="py-1.5">
+                          {canEdit && (
+                            <button type="button" aria-label="Remove override" onClick={() => setOverrides((prev) => prev.filter((_, j) => j !== i))}
+                              className="grid size-9 place-items-center text-muted hover:text-risk">
+                              <Trash2 className="size-4" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* SLA targets */}
+          <div className="grid grid-cols-1 gap-3 border-t border-fg/[0.06] pt-4 sm:grid-cols-2">
             <Field label="Production SLA target (%)" hint="e.g. 99.9">
               <input type="number" min={0} max={100} step="0.01" disabled={!canEdit} className={cx(inputCls, "tabular")}
                 value={sla.prod} onChange={(e) => setSla((s) => ({ ...s, prod: e.target.value === "" ? "" : Number(e.target.value) }))} />
@@ -320,8 +457,46 @@ function AlarmRulesPanel({ cid, data, loading, canEdit, run, onSaved }) {
                 value={sla.nonprod} onChange={(e) => setSla((s) => ({ ...s, nonprod: e.target.value === "" ? "" : Number(e.target.value) }))} />
             </Field>
           </div>
+
+          {/* Alarm tickets */}
+          <div className="space-y-3 border-t border-fg/[0.06] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-fg">Alarm tickets</h3>
+              <Pill tone={ticketConnected ? "teal" : "neutral"}>{ticketingSummary}</Pill>
+            </div>
+            <div className={cx(!ticketConnected && "opacity-60 pointer-events-none")}>
+              <Toggle
+                on={tickets.enabled}
+                onChange={(v) => { if (canEdit && ticketConnected) setTickets((t) => ({ ...t, enabled: v })); }}
+                label="Open a ticket when an alarm fires"
+                hint={ticketConnected ? "One ticket per alarm; escalation and clearing add a comment." : undefined}
+              />
+            </div>
+            {!ticketConnected && (
+              <p className="text-[12px] text-muted/85">
+                Connect Jira or ServiceNow on the{" "}
+                <button type="button" onClick={() => go("integrations")} className="text-accent hover:underline">Integrations</button>{" "}
+                screen first.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-4 text-[12.5px]">
+              <span className="text-muted">Severities:</span>
+              {[["warning", "Warning"], ["critical", "Critical"]].map(([val, label]) => (
+                <label key={val} className={cx("flex items-center gap-2", (!canEdit || !ticketConnected || !tickets.enabled) ? "text-muted/60" : "text-fg")}>
+                  <input type="checkbox" checked={tickets.severities.includes(val)}
+                    disabled={!canEdit || !ticketConnected || !tickets.enabled}
+                    onChange={() => toggleSev(val)}
+                    className="accent-[#0B89A1]" />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {validationErr && <p role="alert" className="text-[12.5px] text-risk">{validationErr}</p>}
+
           {canEdit ? (
-            <SaveRow busy={busy} onSave={() => save(async () => onSaved(await put(`/api/clients/${cid}/alarm-rules`, { rules, sla })), "Alarm rules and SLA targets saved.")} />
+            <SaveRow busy={busy || !!validationErr} onSave={() => save(async () => onSaved(await put(`/api/clients/${cid}/alarm-rules`, { rules, sla, overrides, tickets })), "Alarm rules, SLA targets and ticket settings saved.")} />
           ) : (
             <p className="text-[12px] text-muted/80">Read-only for viewers.</p>
           )}

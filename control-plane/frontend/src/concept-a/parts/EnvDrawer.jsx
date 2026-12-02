@@ -6,15 +6,15 @@ import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
 import {
   RefreshCw, Play, Square, RotateCcw, Eraser, Cable, Trash2, Check, History, Link2, Mail, ShieldCheck, ArrowRight, Search, Download, Radio,
-  FileText, HardDrive, CircleAlert, ListTodo, Ticket, X, Clock3, ArchiveRestore, UserCheck,
+  FileText, HardDrive, CircleAlert, ListTodo, Ticket, X, Clock3, ArchiveRestore, UserCheck, Copy,
 } from "lucide-react";
 import { cx, sparkPath } from "../../shared/ui.jsx";
 import { jobs, DOMAIN_STATES, people } from "../../shared/data.js";
-import { get, post } from "../../api/client.js";
+import { get, post, put } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
-import { Button, Pill, Segmented, StateDot, TierTag, Drawer, Field, inputCls, Confirm, ease, dots } from "../kit.jsx";
+import { Button, Pill, Segmented, StateDot, TierTag, Drawer, Field, inputCls, Confirm, Toggle, ease, dots } from "../kit.jsx";
 import { HostMetricsGrid } from "./MetricChart.jsx";
-import { Loading, EmptyBox, fmtTime } from "../liveKit.jsx";
+import { Loading, EmptyBox, Banner, fmtTime } from "../liveKit.jsx";
 import { useShell } from "../App.jsx";
 import { envExtras, logFiles, logLines, envLink, signinLink, PS_CFG_HOME } from "../fleetExtras.js";
 import { Section, AlertRow, JiraRow, Empty, TICKET_LABEL } from "./bits.jsx";
@@ -29,7 +29,7 @@ export const ACTIONS = [
 const LINE = ["#0B89A1", "#003C51", "#FBB273", "#00C6FF", "#6D6E71", "#FA9137"];
 const TABS = [
   { value: "overview", label: "Overview" }, { value: "monitoring", label: "Monitoring" }, { value: "uptime", label: "Uptime" },
-  { value: "logs", label: "Logs" }, { value: "jobs", label: "Jobs" },
+  { value: "logs", label: "Logs" }, { value: "backups", label: "Backups" }, { value: "jobs", label: "Jobs" },
 ];
 
 export default function EnvDrawer({ env, ticket, onClose, onJob, onRemovalRequested, onRemoveLive }) {
@@ -75,7 +75,7 @@ export default function EnvDrawer({ env, ticket, onClose, onJob, onRemovalReques
               <ShareLink route={envLink(env.clientId, env.id, x.jira?.key)} />
             </div>
 
-            <Segmented layoutId="env-tab" ariaLabel="Environment sections" value={tab} onChange={setTab} options={TABS} />
+            <Segmented layoutId="env-tab" ariaLabel="Environment sections" value={tab} onChange={setTab} options={env.live ? TABS : TABS.filter((t) => t.value !== "backups")} />
 
             <AnimatePresence mode="wait">
               <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
@@ -83,6 +83,7 @@ export default function EnvDrawer({ env, ticket, onClose, onJob, onRemovalReques
                 {tab === "monitoring" && (env.live ? <LiveMonitoringTab env={env} x={x} run={run} canOperate={canOperate} openLogs={openLogs} /> : <Monitoring x={x} run={run} openLogs={openLogs} />)}
                 {tab === "uptime" && (env.live ? <LiveUptimeTab env={env} /> : <Uptime env={env} x={x} />)}
                 {tab === "logs" && (env.live ? <LiveLogsTab env={env} onJob={onJob} connector={client?.connector?.id} /> : <Logs x={x} server={logServer} setServer={setLogServer} connector={client.connector.id} />)}
+                {tab === "backups" && env.live && <LiveBackupsTab env={env} canOperate={canOperate} onJob={onJob} />}
                 {tab === "jobs" && <Jobs onJob={onJob} env={env} client={client} />}
               </motion.div>
             </AnimatePresence>
@@ -612,6 +613,152 @@ function LiveLogsTab({ env, onJob, connector }) {
         <span className="ml-auto text-[11.5px] text-muted/75">Runs through {connector || "connector"} and opens in the job console.</span>
       </div>
       {err && <p role="alert" className="rounded-lg border border-orange/50 bg-orange/10 px-3 py-2 text-[12.5px] text-fg">{err}</p>}
+    </div>
+  );
+}
+
+// ── Live Backups tab (GET/PUT/POST /api/clients/<cid>/environments/<env>/backups) ───────────────
+const BACKUP_TONE = { AVAILABLE: "teal", CREATING: "cyan", REQUEST_RECEIVED: "cyan", FAULTY: "orange", TERMINATING: "neutral", TERMINATED: "neutral" };
+
+function LiveBackupsTab({ env, canOperate, onJob }) {
+  const base = `/api/clients/${env.clientId}/environments/${encodeURIComponent(env.name)}/backups`;
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [settings, setSettings] = useState({ before_patch: false, include_block: true, keep_days: 14 });
+  const [saving, setSaving] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
+
+  const load = () => {
+    setLoading(true);
+    get(base)
+      .then((d) => {
+        setData(d);
+        if (d?.settings) setSettings(d.settings);
+      })
+      .catch(() => setData(null))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [base]);
+
+  if (loading && !data) return <Loading text="Loading volume backups…" />;
+  if (!data) return <EmptyBox>Volume backups aren't available yet.</EmptyBox>;
+  if (!data.oci_hosts?.length) return <EmptyBox>Volume backups are for OCI servers only.</EmptyBox>;
+
+  const saveSettings = async () => {
+    setSaving(true); setMsg(null);
+    try {
+      const days = Math.max(1, Math.min(90, Number(settings.keep_days) || 14));
+      await put(`${base}/settings`, { ...settings, keep_days: days });
+      setMsg({ text: "Backup settings saved." });
+      load();
+    } catch (e) {
+      setMsg({ tone: "error", text: e.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runBackup = async () => {
+    setRunning(true); setMsg(null);
+    try {
+      const r = await post(base, {});
+      onJob({ id: r.job_id, what: "Back up boot and block volumes", env: env.name, by: "you", onDone: load });
+    } catch (e) {
+      setMsg({ tone: "error", text: e.message });
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const copyOcid = (id, ocid) => {
+    try { navigator.clipboard?.writeText(ocid); } catch {}
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
+
+  const backups = data.backups || [];
+
+  return (
+    <div className="space-y-4">
+      {data.last_error && <Banner tone="warn">{data.last_error}</Banner>}
+      {msg && <Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner>}
+
+      <div className="space-y-3 rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
+        <div className={cx(!canOperate && "pointer-events-none opacity-75")}>
+          <Toggle on={!!settings.before_patch} onChange={(v) => setSettings((s) => ({ ...s, before_patch: v }))}
+            label="Back up boot and block volumes before OS and middleware patches" />
+        </div>
+        <div className={cx(!canOperate && "pointer-events-none opacity-75")}>
+          <Toggle on={!!settings.include_block} onChange={(v) => setSettings((s) => ({ ...s, include_block: v }))}
+            label="Include block volumes" />
+        </div>
+        <div className="flex flex-wrap items-end gap-3 pt-1">
+          <Field label="Keep backups for (days)" hint="1–90 days">
+            <input type="number" min={1} max={90} disabled={!canOperate} className={cx(inputCls, "h-9 w-28 tabular")}
+              value={settings.keep_days} onChange={(e) => setSettings((s) => ({ ...s, keep_days: e.target.value }))} />
+          </Field>
+          {canOperate && (
+            <>
+              <Button size="sm" variant="primary" icon={Check} disabled={saving} onClick={saveSettings}>
+                {saving ? "Saving…" : "Save settings"}
+              </Button>
+              <Button size="sm" className="sm:ml-auto" icon={HardDrive} disabled={running} onClick={runBackup}>
+                {running ? "Starting…" : "Back up volumes now"}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted/80">Recent backups</div>
+        {!backups.length ? (
+          <EmptyBox>No volume backups recorded yet.</EmptyBox>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-fg/[0.08]">
+            <table className="w-full text-[12px]">
+              <thead className="bg-fg/[0.03] text-left text-[10.5px] uppercase tracking-[0.1em] text-muted/70">
+                <tr>
+                  {["Host", "Kind", "Volume", "State", "Reason", "Size", "Created", "Expires", "OCID"].map((h) => (
+                    <th key={h} className="px-3 py-2 font-medium">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {backups.map((b) => (
+                  <tr key={b.id} className="border-t border-fg/[0.06]">
+                    <td className="px-3 py-2 font-mono text-fg">{b.host}</td>
+                    <td className="px-3 py-2 text-muted">{b.volume_kind}</td>
+                    <td className="px-3 py-2 text-fg">{b.volume_name}</td>
+                    <td className="px-3 py-2"><Pill tone={BACKUP_TONE[b.state] || "neutral"}>{b.state}</Pill></td>
+                    <td className="px-3 py-2">
+                      {b.reason === "pre-patch" && b.patch_job_id ? (
+                        <button type="button" onClick={() => onJob({ id: b.patch_job_id, what: "Patch run", env: env.name })} className="text-accent hover:underline">
+                          Before patch
+                        </button>
+                      ) : (b.reason === "pre-patch" ? "Before patch" : "Manual")}
+                    </td>
+                    <td className="px-3 py-2 tabular text-muted">{b.size_gb != null ? `${b.size_gb} GB` : "–"}</td>
+                    <td className="px-3 py-2 text-muted/80 whitespace-nowrap">{fmtTime(b.created_at)}</td>
+                    <td className="px-3 py-2 text-muted/80 whitespace-nowrap">{fmtTime(b.expires_at)}</td>
+                    <td className="px-3 py-2">
+                      <button type="button" onClick={() => copyOcid(b.id, b.backup_id)}
+                        className="inline-flex items-center gap-1 rounded border border-fg/10 px-2 py-0.5 text-[11px] text-muted hover:text-fg" title={b.backup_id}>
+                        {copiedId === b.id ? <Check className="size-3 text-accent" /> : <Copy className="size-3" />}
+                        {copiedId === b.id ? "Copied" : "Copy OCID"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-2 text-[11.5px] text-muted/80">Restore from the OCI Console using the backup OCID. Pegasus never restores or deletes volumes.</p>
+      </div>
     </div>
   );
 }

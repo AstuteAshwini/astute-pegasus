@@ -98,6 +98,15 @@ function EnvPatching({ client, envName, envs, onEnv }) {
   const [confirmApply, setConfirmApply] = useState(false);
   const [reboot, setReboot] = useState(true);
   const [envMenu, setEnvMenu] = useState(false);
+  const [backupBeforePatch, setBackupBeforePatch] = useState(false);
+  useEffect(() => {
+    let stop = false;
+    get(`/api/clients/${cid}/environments/${encodeURIComponent(envName)}/backups`)
+      .then((d) => { if (!stop) setBackupBeforePatch(!!d?.settings?.before_patch && (d?.oci_hosts?.length > 0)); })
+      .catch(() => { if (!stop) setBackupBeforePatch(false); });
+    return () => { stop = true; };
+  }, [cid, envName]);
+  const hasVolumeBackup = view?.plan?.some((s) => s.op === "volumes.backup") || backupBeforePatch;
 
   const load = useCallback(async (refresh) => {
     try {
@@ -202,6 +211,7 @@ function EnvPatching({ client, envName, envs, onEnv }) {
       {approval.error && <Banner tone="warn">{approval.system}: {approval.error}</Banner>}
 
       {view && <Lifecycle view={view} scopeId={scopeId} picked={picked} cr={cr} toStage={toStage} levelsRead={levelsRead}
+        hasVolumeBackup={hasVolumeBackup}
         onDownload={() => stage(picked)} onApply={() => setConfirmApply(true)} />}
 
       <div className="mt-5 grid grid-cols-1 gap-5 @5xl:grid-cols-12">
@@ -255,7 +265,7 @@ function EnvPatching({ client, envName, envs, onEnv }) {
       <Confirm open={confirmApply} onClose={() => setConfirmApply(false)} danger={prd} typeToConfirm={prd ? envName : undefined}
         title={scopeId === "all" ? `Apply all outstanding updates to ${envName}?` : `Apply ${picked[0]?.name} to ${envName}?`} cta="Apply"
         onConfirm={() => apply(prd)}>
-        <p>This takes {envName} down once: every domain is stopped, Pegasus checks nothing is still running, then applies {picked.map((r) => `${r.name} ${r.latest}`).join("; ")} on {servers} server{servers === 1 ? "" : "s"}. Each middleware home is backed up first. If a step fails the rest are skipped, and the domains are started again either way.</p>
+        <p>{hasVolumeBackup ? "First step: Back up boot and block volumes. " : ""}This takes {envName} down once: every domain is stopped, Pegasus checks nothing is still running, then applies {picked.map((r) => `${r.name} ${r.latest}`).join("; ")} on {servers} server{servers === 1 ? "" : "s"}. Each middleware home is backed up first. If a step fails the rest are skipped, and the domains are started again either way.</p>
         {cr && <p className="mt-2">Under {cr.jira_key}{cr.approver ? `, approved by ${cr.approver}` : ""}. Pegasus confirms the approval with {approval.system} before it starts and posts the result back to the ticket.</p>}
         <label className="mt-3 flex items-start gap-2 text-fg"><input type="checkbox" checked={reboot} onChange={(e) => setReboot(e.target.checked)} className="mt-1 accent-[#0B89A1]" />Reboot servers where Linux says it's needed (after all updates, before PeopleSoft starts)</label>
       </Confirm>
@@ -281,7 +291,7 @@ function Banner({ tone, children, onClose }) {
   );
 }
 
-function Lifecycle({ view, scopeId, picked, cr, toStage, levelsRead, onDownload, onApply }) {
+function Lifecycle({ view, scopeId, picked, cr, toStage, levelsRead, hasVolumeBackup, onDownload, onApply }) {
   const approval = view.approval || {};
   const needsTicket = approval.required;
   const nothing = !(view.hosts || []).some((h) => h.items.some((it) => it.status === "needed"));
@@ -289,6 +299,7 @@ function Lifecycle({ view, scopeId, picked, cr, toStage, levelsRead, onDownload,
   const approved = !needsTicket || cr?.status === "approved";
   const ready = scopeId && staged && (!needsTicket || cr);
   const steps = [
+    ...(hasVolumeBackup ? [{ k: "Back up volumes", who: "Back up boot and block volumes", done: false }] : []),
     { k: "Levels read", who: levelsRead ? ago(levelsRead) : "not yet", done: !!levelsRead },
     { k: "Downloaded", who: picked.length ? (toStage ? `${toStage} still to download` : "on every server") : "nothing selected", done: staged },
     ...(needsTicket ? [
