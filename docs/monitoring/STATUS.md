@@ -19,7 +19,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 ## Phase checklist
 
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
-  - [x] backend (16e5d9f, merged) · [ ] frontend
+  - [x] backend (16e5d9f, merged) · [x] frontend (2f04173)
 
 - [ ] 1. Host metrics: `metrics.host`, tables, poll loop, rollups, `/usage`, `/metrics` · Monitoring charts, Fleet tiles
   - [x] backend (2cf366e) · [x] frontend (47b8de5, merged)
@@ -104,6 +104,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- Phase 6 landed (`2f04173`): `LiveMonitoring.jsx` and `EnvDrawer.jsx` add Disk activity (Throughput/IOPS toggle, read/write) and Network traffic (in/out) dual-line charts via `DualSeriesChart` + `useHostTraffic`, with base-1024 byte/s and IOPS formatting, legends, and calm null/empty states; `HostTile` shows current Disk R/W and Net In/Out.
 - (Claude, 2026-12-01, at Rujul's request) Logs are now open to every signed-in person of the client, viewers
   included: both logs endpoints and log jobs allow viewers. I removed the viewer gate from `LiveLogsTab` in
   `EnvDrawer.jsx` (403 now reads "You don't have access to this environment's logs.") and rebuilt `static/next/`.
