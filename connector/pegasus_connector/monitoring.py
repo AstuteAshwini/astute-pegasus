@@ -1,6 +1,7 @@
 """Monitoring operations: read-only, run every minute by the control plane's poll loop.
 
-  metrics.host   CPU, memory, load, disk I/O and disk use of one server, read over SSH from /proc and df
+  metrics.host   CPU, memory, load, disk I/O, network traffic and disk use of one server, read over SSH from /proc
+                 and df
   metrics.oci    the compartment's instance metrics from the OCI Monitoring API (namespace oci_computeagent)
   alarms.oci     the compartment's OCI alarms that are FIRING
   logs.read      the last lines of one PeopleSoft log from a fixed list (APPSRV, TUXLOG, SCHDLR, PIA), under
@@ -51,30 +52,40 @@ tail -n "$LINES" -- "$R" | tail -c "$BYTES"
 '''
 OCID = re.compile(r"^ocid1\.(compartment|tenancy)\.oc\d+\.[A-Za-z0-9\-]*\.[A-Za-z0-9]{1,100}$")
 OCI_API = "/20180401"
-OCI_METRICS = {                     # OCI metric -> (query, our name, part of io)
-    "CpuUtilization": ("CpuUtilization[1m].mean()", "cpu", None),
-    "MemoryUtilization": ("MemoryUtilization[1m].mean()", "mem", None),
-    "LoadAverage": ("LoadAverage[1m].mean()", "load1", None),
-    "DiskBytesRead": ("DiskBytesRead[1m].rate()", None, "read_bps"),
-    "DiskBytesWritten": ("DiskBytesWritten[1m].rate()", None, "write_bps"),
-    "DiskIopsRead": ("DiskIopsRead[1m].rate()", None, "read_iops"),
-    "DiskIopsWritten": ("DiskIopsWritten[1m].rate()", None, "write_iops"),
+# OCI metric -> (query, our name or (group, key)). The disk and network metrics are cumulative counters in OCI;
+# rate() turns them into a per-second rate ("the unit is per-second", MQL reference), which is what the API reports.
+OCI_METRICS = {
+    "CpuUtilization": ("CpuUtilization[1m].mean()", "cpu"),
+    "MemoryUtilization": ("MemoryUtilization[1m].mean()", "mem"),
+    "LoadAverage": ("LoadAverage[1m].mean()", "load1"),
+    "DiskBytesRead": ("DiskBytesRead[1m].rate()", ("io", "read_bps")),
+    "DiskBytesWritten": ("DiskBytesWritten[1m].rate()", ("io", "write_bps")),
+    "DiskIopsRead": ("DiskIopsRead[1m].rate()", ("io", "read_iops")),
+    "DiskIopsWritten": ("DiskIopsWritten[1m].rate()", ("io", "write_iops")),
+    "NetworksBytesIn": ("NetworksBytesIn[1m].rate()", ("net", "in_bps")),
+    "NetworksBytesOut": ("NetworksBytesOut[1m].rate()", ("net", "out_bps")),
 }
 OCI_PACE = 0.12             # seconds between OCI calls from one step: well under 10 a second
 OCI_RETRIES = 4
 OCI_BACKOFF = 1.0          # seconds before the first retry after a 429; doubles each time
 # whole disks only (partitions, loop devices and device-mapper volumes would count the same bytes twice)
 DISK_DEV = re.compile(r"^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme\d+n\d+)$")
+# interfaces left out of network traffic: loopback, and virtual ones whose bytes also cross a real interface
+VIRTUAL_IF = re.compile(r"^(lo|docker.*|veth.*|virbr.*|br-.*|cni.*|flannel.*|cali.*|vxlan.*|kube.*|tunl\d*|dummy.*)$")
 CFG_TTL = 6 * 3600          # PS_CFG_HOME is looked up as the PeopleSoft owner at most this often per server
 _cfg_cache = {}             # (address, port, os_user, env_script) -> (looked up at, PS_CFG_HOME or "")
 
 HOST_PROBE = r'''
 echo "MH|v1"
-head -1 /proc/stat | sed 's/^/S1|/'
-awk '$3 ~ /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+)$/ {print "D1|" $3 "|" $4 "|" $6 "|" $8 "|" $10}' /proc/diskstats 2>/dev/null
+sample() {
+  awk '{print "T'$1'|" $1}' /proc/uptime 2>/dev/null
+  head -1 /proc/stat | sed 's/^/S'$1'|/'
+  awk '$3 ~ /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+)$/ {print "D'$1'|" $3 "|" $4 "|" $6 "|" $8 "|" $10}' /proc/diskstats 2>/dev/null
+  tail -n +3 /proc/net/dev 2>/dev/null | sed 's/:/ /' | awk '{print "N'$1'|" $1 "|" $2 "|" $10}'
+}
+sample 1
 sleep 1
-head -1 /proc/stat | sed 's/^/S2|/'
-awk '$3 ~ /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme[0-9]+n[0-9]+)$/ {print "D2|" $3 "|" $4 "|" $6 "|" $8 "|" $10}' /proc/diskstats 2>/dev/null
+sample 2
 grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached):' /proc/meminfo | sed 's/^/M|/'
 sed 's/^/L|/' /proc/loadavg
 P=__CFG__
@@ -147,13 +158,16 @@ def _num(v):
 
 
 def parse_host(text):
-    """The probe's lines as {cpu, mem, load1, load5, load15, disk: [...], io: {...}, cfg_home}. Values it couldn't
-    read are None. Raises ValueError when the probe didn't run at all."""
+    """The probe's lines as {cpu, mem, load1, load5, load15, disk: [...], io: {...}, net: {...}, cfg_home}. Values it
+    couldn't read are None. io and net are per second between the two samples (timed by /proc/uptime, else 1 s).
+    Raises ValueError when the probe didn't run at all."""
     if "MH|v1" not in (text or ""):
         first = next((l.strip() for l in (text or "").splitlines() if l.strip()), "no output")
         raise ValueError(first[:200])
     s, d, mem, out = {}, {"D1": {}, "D2": {}}, {}, {"cpu": None, "mem": None, "load1": None, "load5": None,
-                                                     "load15": None, "disk": [], "io": None, "cfg_home": ""}
+                                                     "load15": None, "disk": [], "io": None, "net": None,
+                                                     "cfg_home": ""}
+    nd, up = {"N1": {}, "N2": {}}, {}
     seen_mounts = set()
     for line in text.splitlines():
         p = line.strip().split("|")
@@ -164,6 +178,11 @@ def parse_host(text):
                 s[tag] = [int(x) for x in f[1:9] if x.isdigit()]
         elif tag in ("D1", "D2") and len(p) == 6 and DISK_DEV.match(p[1]):
             d[tag][p[1]] = [int(x) if x.isdigit() else 0 for x in p[2:6]]
+        elif tag in ("N1", "N2") and len(p) == 4 and p[1] and not VIRTUAL_IF.match(p[1]):
+            if p[2].isdigit() and p[3].isdigit():
+                nd[tag][p[1]] = (int(p[2]), int(p[3]))
+        elif tag in ("T1", "T2") and len(p) == 2 and _num(p[1]) is not None:
+            up[tag] = _num(p[1])
         elif tag == "M" and len(p) == 2:
             m = re.match(r"^(\w+):\s+(\d+)", p[1])
             if m:
@@ -192,6 +211,10 @@ def parse_host(text):
         if avail is None:
             avail = mem.get("MemFree", 0) + mem.get("Buffers", 0) + mem.get("Cached", 0)
         out["mem"] = round(max(0.0, min(100.0, (mem["MemTotal"] - avail) * 100.0 / mem["MemTotal"])), 1)
+    secs = up["T2"] - up["T1"] if "T1" in up and "T2" in up else 1.0
+    if not 0.5 <= secs <= 10:                   # clock oddities: fall back to the probe's one-second sleep
+        secs = 1.0
+    per_s = lambda v: round(v / secs, 1)
     if d["D1"] and d["D2"]:
         r = w = ri = wi = 0
         for dev, b in d["D2"].items():
@@ -202,7 +225,15 @@ def parse_host(text):
             r += max(0, b[1] - a[1]) * 512
             wi += max(0, b[2] - a[2])
             w += max(0, b[3] - a[3]) * 512
-        out["io"] = {"read_bps": r, "write_bps": w, "read_iops": ri, "write_iops": wi}
+        out["io"] = {"read_bps": per_s(r), "write_bps": per_s(w), "read_iops": per_s(ri), "write_iops": per_s(wi)}
+    if nd["N1"] and nd["N2"]:
+        rx = tx = 0
+        for dev, b in nd["N2"].items():
+            a = nd["N1"].get(dev)
+            if a:
+                rx += max(0, b[0] - a[0])      # a counter that went back (wrapped, or the interface was reset): 0
+                tx += max(0, b[1] - a[1])
+        out["net"] = {"in_bps": per_s(rx), "out_bps": per_s(tx)}
     return out
 
 
@@ -218,7 +249,9 @@ def run_host(c, ctx, out):
     if want:
         _cfg_cache[key] = (time.time(), data["cfg_home"])
     disks = ", ".join(f"{x['mount']} {x['used_pct']}%" for x in data["disk"])
-    out(f"{t['host']}: cpu {data['cpu']}%, mem {data['mem']}%, load {data['load1']}, disk {disks or 'n/a'}\n")
+    n = data.get("net")
+    net = n and f", net in {n['in_bps']:.0f} B/s out {n['out_bps']:.0f} B/s"
+    out(f"{t['host']}: cpu {data['cpu']}%, mem {data['mem']}%, load {data['load1']}, disk {disks or 'n/a'}{net or ''}\n")
     data["host"] = t["host"]
     return 0, data
 
@@ -349,7 +382,7 @@ def run_oci_metrics(c, ctx, out):
     try:
         api = OCIMonitoring.connect(ctx_config(ctx))
         hosts, series = {}, 0
-        for name, (query, key, io_key) in OCI_METRICS.items():
+        for name, (query, key) in OCI_METRICS.items():
             for s in api.summarize(comp, query):
                 dims = s.get("dimensions") or {}
                 host = str(dims.get("resourceDisplayName") or "")[:253]
@@ -358,10 +391,10 @@ def run_oci_metrics(c, ctx, out):
                     continue
                 series += 1
                 h = hosts.setdefault(host, {"resource_id": dims.get("resourceId")})
-                if key:
-                    h[key] = round(float(v), 2)
+                if isinstance(key, tuple):
+                    h.setdefault(key[0], {})[key[1]] = round(float(v), 1)
                 else:
-                    h.setdefault("io", {})[io_key] = float(v)
+                    h[key] = round(float(v), 2)
     except OCIError as e:
         out(f"OCI metrics for {comp}: {e}\n")
         return 1, {"compartment_id": comp, "error": str(e)}

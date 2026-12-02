@@ -35,6 +35,11 @@ def test_usage_report_csv(env):
     rows = [("hrdevapp01", "cpu", "", start, 40, 70, 10), ("hrdevapp01", "cpu", "", start + 86400, 60, 90, 30),
             ("hrdevapp01", "mem", "", start, 50, 55, 40), ("hrdevapp01", "disk", "/u01", start, 80, 88, 40),
             ("hrdevapp01", "disk", "/", start, 30, 31, 40),
+            ("hrdevapp01", "io_read_bps", "", start, 1000, 5000, 10),
+            ("hrdevapp01", "io_read_bps", "", start + 86400, 2000, 9000, 30),
+            ("hrdevapp01", "io_write_bps", "", start, 300.25, 900, 40),
+            ("hrdevapp01", "net_in_bps", "", start, 262144, 400000, 40),
+            ("hrdevapp01", "net_out_bps", "", start, 1048576, 2000000, 40),
             ("hrdevapp01", "cpu", "", end, 99, 99, 10),                   # the next month: not counted
             ("hrdevapp01", "cpu", "", start - 86400, 1, 1, 10)]          # the month before: not counted
     c.executemany("INSERT INTO metric_rollups (client_id, host, metric, mount, step, t, avg, max, n) VALUES "
@@ -45,11 +50,16 @@ def test_usage_report_csv(env):
     assert r.ok and r.headers["Content-Type"].startswith("text/csv")
     assert f"pegasus-usage-miracosta-college-{month}.csv" in r.headers["Content-Disposition"]
     table = list(csv.reader(io.StringIO(r.text)))
-    assert table[0] == ["env", "host", "cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct", "uptime_pct"]
+    assert table[0] == ["env", "host", "cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct", "uptime_pct",
+                        "disk_read_bps_avg", "disk_write_bps_avg", "net_in_bps_avg", "net_out_bps_avg"]
     by = {(row[0], row[1]): row for row in table[1:]}
     assert by[("HRDEV", "hrdevapp01")][2:7] == ["55.0", "90.0", "50.0", "55.0", "88.0"]   # (40*10 + 60*30) / 40
     assert by[("HRDEV", "hrdevweb01")][2:7] == ["", "", "", "", ""]                       # nothing collected: blank
+    # disk activity and network traffic: n-weighted monthly averages, at the end (1000*10 + 2000*30) / 40 = 1750
+    assert by[("HRDEV", "hrdevapp01")][8:] == ["1750.0", "300.2", "262144.0", "1048576.0"]
+    assert by[("HRDEV", "hrdevweb01")][8:] == ["", "", "", ""]
     prd = by[("HRPRD", "hrprdapp01")]
+    assert prd[8:] == ["", "", "", ""]                                   # an older connector: no net, blank
     assert prd[7] != "" and float(prd[7]) <= 100
     c.execute("DELETE FROM metric_rollups WHERE client_id=?", (env["cid"],))
     c.execute("DELETE FROM domain_history WHERE rowid=?", (hid,))

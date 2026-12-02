@@ -73,7 +73,7 @@ def test_oci_values_win_for_cpu_and_mem_and_alarms_arrive(env, oci):
     j = metrics_round(env)
     ops = [s["op"] for s in j["steps"]]
     assert ops.count("metrics.oci") == 1 and ops.count("alarms.oci") == 1 and ops.count("metrics.host") == 3
-    assert len([r for r in oci.requests if r[1].endswith("summarizeMetricsData")]) == 7     # one per metric, not host
+    assert len([r for r in oci.requests if r[1].endswith("summarizeMetricsData")]) == 9     # one per metric, not host
     hosts = {h["host"]: h for h in env["admin"].get(u(env, "/api/clients/{cid}/usage")).json()["hosts"]}
     prd = hosts["hrprdapp01"]
     assert (prd["source"], prd["cpu"], prd["mem"], prd["load1"]) == ("oci", 77.7, 66.6, 2.5)
@@ -113,7 +113,7 @@ def test_access_test(env, oci):
     t.start()
     r = env["admin"].post(u(env, "/api/clients/{cid}/environments/HRPRD/oci/test")).json()
     t.join()
-    assert r == {"ok": True, "detail": "Read 14 metrics"}                 # 7 metrics x 2 instances
+    assert r == {"ok": True, "detail": "Read 18 metrics"}                 # 9 metrics x 2 instances
     oci.deny = True
     t = threading.Thread(target=answer)
     t.start()

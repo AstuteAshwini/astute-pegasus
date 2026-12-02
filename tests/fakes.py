@@ -177,12 +177,29 @@ class FakeServers:
         s1 = [100000, 0, 50000, 800000, 1000, 0, 0, 0]
         s2 = [s1[0] + busy * 7 // 10, 0, s1[2] + busy - busy * 7 // 10, s1[3] + 1000 - busy, s1[4], 0, 0, 0]
         total = 16384000
-        lines = ["MH|v1", "S1|cpu  " + " ".join(map(str, s1)) + " 0 0",
-                 "D1|sda|1000|200000|3000|400000", "D1|sda1|900|180000|2900|390000",
-                 "S2|cpu  " + " ".join(map(str, s2)) + " 0 0",
-                 f"D2|sda|{1000 + seed % 40}|{200000 + 2048 + seed % 999}|{3000 + 25}|{400000 + 8192}",
-                 "D2|sda1|900|180000|2900|390000",
-                 f"M|MemTotal:       {total} kB", f"M|MemAvailable:   {int(total * (1 - mem / 100))} kB",
+        # disk activity and network traffic over the probe's one second (bytes, operations), drifting like cpu
+        io = m.get("io") or {"read_bps": max(0.0, 900000 + 700000 * wave(600, 2) + random.uniform(-50000, 50000)),
+                             "write_bps": max(0.0, 400000 + 300000 * wave(1100, 3) + random.uniform(-30000, 30000)),
+                             "read_iops": max(0.0, 40 + 25 * wave(600, 2) + random.uniform(-3, 3)),
+                             "write_iops": max(0.0, 20 + 12 * wave(1100, 3) + random.uniform(-2, 2))}
+        net = m.get("net") or {"in_bps": max(0.0, 250000 + 200000 * wave(800, 4) + random.uniform(-20000, 20000)),
+                               "out_bps": max(0.0, 900000 + 600000 * wave(500, 5) + random.uniform(-40000, 40000))}
+        base = int(t) * 1000                     # counters that keep growing between rounds, as real ones do
+        d1 = [1000 + base // 7, 200000 + base, 3000 + base // 9, 400000 + base * 2]
+        d2 = [d1[0] + int(io["read_iops"]), d1[1] + int(io["read_bps"]) // 512,
+              d1[2] + int(io["write_iops"]), d1[3] + int(io["write_bps"]) // 512]
+        n1 = {"lo": (5000000 + base * 9, 5000000 + base * 9), "eth0": (10 ** 9 + base * 3, 2 * 10 ** 9 + base * 5),
+              "docker0": (base, base), "veth1a2b": (base * 2, base * 2)}
+        n2 = {"lo": (n1["lo"][0] + 777777, n1["lo"][1] + 777777),             # loopback and virtual ones are left out
+              "eth0": (n1["eth0"][0] + int(net["in_bps"]), n1["eth0"][1] + int(net["out_bps"])),
+              "docker0": (base + 55555, base + 55555), "veth1a2b": (base * 2 + 4444, base * 2 + 4444)}
+        lines = ["MH|v1", "T1|1000.00", "S1|cpu  " + " ".join(map(str, s1)) + " 0 0",
+                 "D1|sda|" + "|".join(map(str, d1)), "D1|sda1|900|180000|2900|390000"]
+        lines += [f"N1|{i}|{rx}|{tx}" for i, (rx, tx) in n1.items()]
+        lines += ["T2|1001.00", "S2|cpu  " + " ".join(map(str, s2)) + " 0 0",
+                  "D2|sda|" + "|".join(map(str, d2)), "D2|sda1|900|180000|2900|390000"]
+        lines += [f"N2|{i}|{rx}|{tx}" for i, (rx, tx) in n2.items()]
+        lines += [f"M|MemTotal:       {total} kB", f"M|MemAvailable:   {int(total * (1 - mem / 100))} kB",
                  f"L|{load} {load} {load} 2/400 12345", "C|/u01/cfg"]
         for mount, pct in disk.items():
             size = 100000000
@@ -286,8 +303,11 @@ class FakeOCIMonitoring:
         seed = int(hashlib.sha256(host.encode()).hexdigest()[:6], 16)
         t = time.time()
         default = {"CpuUtilization": 30 + 20 * math.sin(t / 700 + seed % 5), "MemoryUtilization": 55 + seed % 20,
-                   "LoadAverage": 1.0 + (seed % 10) / 10, "DiskBytesRead": 50000.0, "DiskBytesWritten": 120000.0,
-                   "DiskIopsRead": 12.0, "DiskIopsWritten": 30.0}
+                   "LoadAverage": 1.0 + (seed % 10) / 10, "DiskBytesRead": 50000 + 30000 * math.sin(t / 500 + seed % 4),
+                   "DiskBytesWritten": 120000 + 60000 * math.sin(t / 800 + seed % 5),
+                   "DiskIopsRead": 12.0 + 6 * math.sin(t / 400 + seed % 3), "DiskIopsWritten": 30.0,
+                   "NetworksBytesIn": 300000 + 150000 * math.sin(t / 650 + seed % 4),
+                   "NetworksBytesOut": 1200000 + 500000 * math.sin(t / 900 + seed % 6)}
         v = (self.values.get(host) or {}).get(name, default.get(name, 0))
         stamp = lambda s: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(s))
         return {"namespace": "oci_computeagent", "name": name, "compartmentId": compartment,
