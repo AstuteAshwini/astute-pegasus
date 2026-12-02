@@ -138,13 +138,13 @@ def test_backfill_replays_existing_jobs(env):
 
 
 # ---------------------------------------------------------------- logs
-def test_logs_listed_and_read_by_operators_only(env):
+def test_logs_listed_and_read_by_everyone_signed_in(env):
     op, viewer = person(env, "operator"), person(env, "viewer")
     base = u(env, "/api/clients/{cid}/environments/HRDEV/logs")
     logs = op.get(base).json()["logs"]
     assert [x["id"] for x in logs] == ["appsrv", "tuxlog", "prcs", "web", "webout"]
     assert logs[0]["label"] == "Application server log" and logs[0]["host"] == "hrdevapp01"
-    assert viewer.get(base).status_code == 403 and viewer.post(base, json={"log": "appsrv"}).status_code == 403
+    assert viewer.get(base).json()["logs"] == logs
     env["fake"].calls.clear()
     r = op.post(base, json={"log": "appsrv", "lines": 5000})
     assert r.ok and set(r.json()) == {"job_id"}
@@ -155,7 +155,11 @@ def test_logs_listed_and_read_by_operators_only(env):
     assert "== /u01/cfg/appserv/HRDEV/LOGS/APPSRV_1201.LOG on hrdevapp01 (last 1000 lines" in j["text"]
     assert "line 1500" in j["text"] and "line 500\n" not in j["text"]      # capped at 1000 lines
     assert any("sudo -n -iu psadm2" in cmd for _, cmd in env["fake"].calls)
-    assert viewer.get(env["url"] + f"/api/jobs/{jid}").status_code == 403
+    assert "line 1500" in viewer.get(env["url"] + f"/api/jobs/{jid}").json()["text"]
+    rv = viewer.post(base, json={"log": "prcs", "lines": 10})
+    assert rv.ok
+    drain(env)
+    assert wait_job(env, rv.json()["job_id"], viewer)["status"] == "succeeded"
     assert all(x["kind"] != "logs" for x in env["admin"].get(u(env, "/api/clients/{cid}")).json()["jobs"])
     ev = env["admin"].get(env["url"] + "/api/audit?client=" + env["cid"]).json()["events"]
     assert any(e["event"] == "log_read" and e["detail"]["job"] == jid and e["detail"]["lines"] == 1000 for e in ev)

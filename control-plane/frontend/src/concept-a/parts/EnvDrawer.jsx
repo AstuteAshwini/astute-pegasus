@@ -82,7 +82,7 @@ export default function EnvDrawer({ env, ticket, onClose, onJob, onRemovalReques
                 {tab === "overview" && <Overview env={env} x={x} run={run} onEmail={() => setEmail(true)} openLogs={openLogs} />}
                 {tab === "monitoring" && (env.live ? <LiveMonitoringTab env={env} x={x} run={run} canOperate={canOperate} openLogs={openLogs} /> : <Monitoring x={x} run={run} openLogs={openLogs} />)}
                 {tab === "uptime" && (env.live ? <LiveUptimeTab env={env} /> : <Uptime env={env} x={x} />)}
-                {tab === "logs" && (env.live ? <LiveLogsTab env={env} canOperate={canOperate} onJob={onJob} connector={client?.connector?.id} /> : <Logs x={x} server={logServer} setServer={setLogServer} connector={client.connector.id} />)}
+                {tab === "logs" && (env.live ? <LiveLogsTab env={env} onJob={onJob} connector={client?.connector?.id} /> : <Logs x={x} server={logServer} setServer={setLogServer} connector={client.connector.id} />)}
                 {tab === "jobs" && <Jobs onJob={onJob} env={env} client={client} />}
               </motion.div>
             </AnimatePresence>
@@ -609,22 +609,16 @@ function LiveUptimeTab({ env }) {
 }
 
 // ── Live Logs tab (GET/POST /api/clients/<cid>/environments/<env>/logs) ──────────────────────────
-function LiveLogsTab({ env, canOperate, onJob, connector }) {
+function LiveLogsTab({ env, onJob, connector }) {
   const [logs, setLogs] = useState(null);
-  const [loading, setLoading] = useState(canOperate);
-  const [forbidden, setForbidden] = useState(!canOperate);
+  const [loading, setLoading] = useState(true);
+  const [forbidden, setForbidden] = useState(false);
   const [selected, setSelected] = useState("");
   const [lines, setLines] = useState(200);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => {
-    if (!canOperate) {
-      setLoading(false);
-      setForbidden(true);
-      setLogs(null);
-      return;
-    }
     let stop = false;
     setLoading(true);
     setForbidden(false);
@@ -643,16 +637,16 @@ function LiveLogsTab({ env, canOperate, onJob, connector }) {
       })
       .finally(() => { if (!stop) setLoading(false); });
     return () => { stop = true; };
-  }, [env.clientId, env.name, canOperate]);
+  }, [env.clientId, env.name]);
 
-  if (!canOperate || forbidden) return <EmptyBox>Reading logs needs the operator role.</EmptyBox>;
+  if (forbidden) return <EmptyBox>You don't have access to this environment's logs.</EmptyBox>;
   if (loading && !logs) return <Loading text="Loading available logs…" />;
   if (!logs || !logs.length) return <EmptyBox>No logs available for this environment yet.</EmptyBox>;
 
   const activeLog = logs.find((l) => l.id === selected) || logs[0];
 
   const runLog = async () => {
-    if (!canOperate || !activeLog) return;
+    if (!activeLog) return;
     setBusy(true);
     setErr("");
     try {
@@ -685,15 +679,11 @@ function LiveLogsTab({ env, canOperate, onJob, connector }) {
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
         <Field label="Lines to fetch" hint="Capped at 1000 lines">
           <input type="number" min={1} max={1000} className={cx(inputCls, "h-9 w-32 tabular")} value={lines}
-            onChange={(e) => setLines(e.target.value)} disabled={!canOperate} />
+            onChange={(e) => setLines(e.target.value)} />
         </Field>
-        {canOperate ? (
-          <Button variant="primary" icon={Play} disabled={busy} onClick={runLog}>
-            {busy ? "Starting…" : "Read log"}
-          </Button>
-        ) : (
-          <span className="text-[12px] text-muted/80">Read-only for viewers.</span>
-        )}
+        <Button variant="primary" icon={Play} disabled={busy} onClick={runLog}>
+          {busy ? "Starting…" : "Read log"}
+        </Button>
         <span className="ml-auto text-[11.5px] text-muted/75">Runs through {connector || "connector"} and opens in the job console.</span>
       </div>
       {err && <p role="alert" className="rounded-lg border border-orange/50 bg-orange/10 px-3 py-2 text-[12.5px] text-fg">{err}</p>}

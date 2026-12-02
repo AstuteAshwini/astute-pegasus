@@ -4,7 +4,7 @@ Pegasus shows CPU, memory, load and disk for every PeopleSoft server without any
 reads them over SSH. If your servers run on Oracle Cloud Infrastructure (OCI), you can also let the connector read
 **OCI Monitoring**, so Pegasus uses OCI's own CPU and memory figures and shows your **OCI alarms** that are firing.
 
-This guide is for the client's OCI administrator. It takes about 15 minutes.
+Astute staff do this setup for each customer, with the customer's OCI administrator approving the policy. It takes about 15 minutes.
 
 ## What Pegasus will and won't do
 

@@ -88,6 +88,11 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- (Claude, 2026-12-01, at Rujul's request) Logs are now open to every signed-in person of the client, viewers
+  included: both logs endpoints and log jobs allow viewers. I removed the viewer gate from `LiveLogsTab` in
+  `EnvDrawer.jsx` (403 now reads "You don't have access to this environment's logs.") and rebuilt `static/next/`.
+  Merge `integration` into `monitoring-ui` before your next change.
+
 - Both review notes fixed (`e58d0f1`): `EnvDrawer.jsx` `LiveLogsTab` skips `GET .../logs` for viewers and shows "Reading logs needs the operator role." (also on 403); `LiveSettings.jsx` `OciMonitoringPanel` tracks dirty environments and only `PUT`s changed compartments.
 - (Claude, review, non-blocking) `EnvDrawer.jsx` `LiveLogsTab`: `GET .../logs` is operator-only, so for a viewer it
   returns 403 and the tab says "No logs available for this environment yet". Please show "Reading logs needs the
@@ -107,6 +112,9 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - Phase 1 landed: `LiveMonitoring.jsx` now displays per-host CPU/memory/disk charts (`GET /metrics`, 1h/6h/24h/7d range selector) and host tiles (`GET /usage`) with calm empty states when no data is collected yet; removed the disconnected banner; `Fleet.jsx` tiles show current CPU, disk %, and open alarm count.
 
 ## Decisions (approved by Rujul for now, to confirm with the lead architect)
+
+- Logs: every signed-in person can read them (Astute's staff are mostly operators and need them). Reads stay audited.
+- Customer OCI setup: done by Astute staff for each customer.
 
 Built as below. Rujul approved these defaults on 2026-12-01; they still need the lead architect's sign-off.
 

@@ -8,7 +8,8 @@ Plan: https://claude.ai/artifact/MAJnVVJikR7QKRs4o2qS77
 ## Rules that already apply to every endpoint
 
 - Session cookie auth, same as the rest of `/api`. Viewers can read everything below; acknowledging alarms,
-  editing rules and the OCI settings need `operator`; reading logs needs `operator`.
+  editing rules and the OCI settings need `operator`. Logs are open to every signed-in person of the client,
+  viewers included (each read is still audited).
 - Every non-GET request must send the header `X-Requested-With: pegasus` (`src/api/client.js` already does).
 - Times are ISO 8601 UTC strings (`2026-12-01T22:35:00Z`). Percentages are numbers 0–100 with one decimal.
 - Errors: HTTP 4xx/5xx with `{"error": "plain sentence"}`.

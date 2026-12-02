@@ -71,9 +71,12 @@ def changes(env):
     return [("post", "/api/clients/{cid}/alarms/{aid}/ack", None),
             ("put", "/api/clients/{cid}/alarm-rules", rules),
             ("put", "/api/clients/{cid}/environments/HRDEV/oci", {"compartment_id": COMP}),
-            ("post", "/api/clients/{cid}/environments/HRDEV/oci/test", None),
-            ("get", "/api/clients/{cid}/environments/HRDEV/logs", None),
-            ("post", "/api/clients/{cid}/environments/HRDEV/logs", {"log": "nonexistent"})]
+            ("post", "/api/clients/{cid}/environments/HRDEV/oci/test", None)]
+
+
+# Logs are open to every signed-in person of the client, viewers included (Astute's staff all read logs).
+LOG_CALLS = [("get", "/api/clients/{cid}/environments/HRDEV/logs", None),
+             ("post", "/api/clients/{cid}/environments/HRDEV/logs", {"log": "nonexistent"})]
 
 
 @pytest.fixture
@@ -98,12 +101,15 @@ def test_viewer_reads_everything_but_changes_nothing(env, alarm):
         assert r.status_code == 403, (method, path, r.status_code)
     a = env["admin"].get(u(env, "/api/clients/{cid}/alarms")).json()["alarms"]
     assert all(x["acked_by"] is None for x in a if x["id"] == alarm)
+    for method, path, body in LOG_CALLS:
+        r = getattr(viewer, method)(u(env, path), json=body)
+        assert r.status_code in (200, 400), (method, path, r.status_code, r.text[:200])   # 400: no such log
 
 
 def test_operator_may_ack_edit_and_read_logs(env, alarm, monkeypatch):
     monkeypatch.setattr(cp, "OCI_TEST_WAIT", 1)          # nobody answers the OCI test here; don't wait long
     op = person(env, "operator")
-    for method, path, body in changes(env):
+    for method, path, body in changes(env) + LOG_CALLS:
         r = getattr(op, method)(u(env, path.replace("{aid}", str(alarm))), json=body)
         assert r.status_code != 403, (method, path, r.status_code, r.text[:200])
         assert r.status_code in (200, 400), (method, path, r.status_code, r.text[:200])   # 400: no such log
@@ -114,6 +120,6 @@ def test_another_clients_people_see_nothing(env, alarm):
     outsider = person(env, "operator", client_id=other)
     for path in READS:
         assert outsider.get(u(env, path)).status_code == 404, path
-    for method, path, body in changes(env):
+    for method, path, body in changes(env) + LOG_CALLS:
         r = getattr(outsider, method)(u(env, path.replace("{aid}", str(alarm))), json=body)
         assert r.status_code == 404, (method, path, r.status_code)

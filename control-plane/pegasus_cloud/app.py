@@ -1847,8 +1847,6 @@ def get_job(jid):
     if not j:
         return jsonify(error="No such job."), 404
     get_client(j["client_id"])
-    if j["kind"] == "logs" and not can_operate():
-        return jsonify(error="Reading logs needs the operator role."), 403
     expire_stale(j["client_id"])
     j = db().execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
     since = int(request.args.get("since", 0) or 0)
@@ -4390,7 +4388,7 @@ def env_logs(cid, env):
 
 
 @app.get("/api/clients/<cid>/environments/<env>/logs")
-@need("operator")
+@need("viewer")
 def list_logs(cid, env):
     get_client(cid)
     if not env_servers(cid, env):
@@ -4400,7 +4398,7 @@ def list_logs(cid, env):
 
 
 @app.post("/api/clients/<cid>/environments/<env>/logs")
-@need("operator")
+@need("viewer")
 def read_log(cid, env):
     get_client(cid)
     body = request.get_json(silent=True) or {}
