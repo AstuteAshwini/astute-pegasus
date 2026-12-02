@@ -21,6 +21,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] P1. Google sign-in lands in the new app (contract: P1)
   - [x] backend (00f5a4b) · [ ] frontend
 - [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)
+  - [x] backend (189016d) · [ ] frontend
 - [ ] P3. OCI boot and block volume backups, button and before patching (contract: P3)
 
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
@@ -39,7 +40,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Backend notes (Claude)
 
-- **P2 backend landed** (alarm levels per environment and tickets). Notes for the UI:
+- **P2 backend landed** (189016d) (alarm levels per environment and tickets). Notes for the UI:
   - `GET /alarm-rules` now has `overrides`, `tickets` and read-only `ticketing`. `tickets.system` is filled in with
     the client's active ticketing system when nothing was saved. PUT answers with the full GET object; `overrides`
     and `tickets` can be left out (kept as saved).
