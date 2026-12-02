@@ -171,15 +171,19 @@ def test_full_disk_raises_an_alarm_that_operators_acknowledge(env, clean):
 
 def test_rules_and_sla_settings(env, clean):
     r = env["admin"].get(u(env, "/api/clients/{cid}/alarm-rules")).json()
-    assert r == {"rules": mon.DEFAULT_RULES, "sla": mon.DEFAULT_SLA}
+    assert {k: r[k] for k in ("rules", "sla", "overrides")} == {"rules": mon.DEFAULT_RULES, "sla": mon.DEFAULT_SLA,
+                                                               "overrides": []}
+    assert r["tickets"] == {"enabled": False, "severities": ["critical"], "system": "jira"}
+    assert r["ticketing"] == {"system": "jira", "connected": False, "project": None}
     new = {"rules": [dict(x) for x in mon.DEFAULT_RULES], "sla": {"prod": 99.95, "nonprod": 98.5}}
     new["rules"][2]["warn"] = 80
     viewer = person(env, "viewer")
     assert viewer.get(u(env, "/api/clients/{cid}/alarm-rules")).ok
     assert viewer.put(u(env, "/api/clients/{cid}/alarm-rules"), json=new).status_code == 403
     op = person(env, "operator")
-    assert op.put(u(env, "/api/clients/{cid}/alarm-rules"), json=new).json() == new
-    assert env["admin"].get(u(env, "/api/clients/{cid}/alarm-rules")).json() == new
+    pick = lambda j: {k: j[k] for k in ("rules", "sla")}                  # noqa: E731
+    assert pick(op.put(u(env, "/api/clients/{cid}/alarm-rules"), json=new).json()) == new
+    assert pick(env["admin"].get(u(env, "/api/clients/{cid}/alarm-rules")).json()) == new
     bad = dict(new, rules=new["rules"][:1])
     r = op.put(u(env, "/api/clients/{cid}/alarm-rules"), json=bad)
     assert r.status_code == 400 and "Missing a rule" in r.json()["error"]

@@ -45,11 +45,13 @@ CREATE TABLE IF NOT EXISTS locks (name TEXT PRIMARY KEY, owner TEXT NOT NULL, un
 CREATE TABLE IF NOT EXISTS alarms (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL, env TEXT,
   host TEXT, metric TEXT, mount TEXT NOT NULL DEFAULT '', severity TEXT NOT NULL, title TEXT NOT NULL, value REAL,
   threshold REAL, source TEXT NOT NULL, ext_id TEXT, dedupe TEXT NOT NULL, state TEXT NOT NULL,
-  first_seen REAL NOT NULL, last_seen REAL NOT NULL, cleared_at REAL, acked_by TEXT, acked_at REAL);
+  first_seen REAL NOT NULL, last_seen REAL NOT NULL, cleared_at REAL, acked_by TEXT, acked_at REAL,
+  ticket_system TEXT, ticket_key TEXT, ticket_url TEXT, ticket_error TEXT, ticket_sev TEXT,
+  ticket_cleared INTEGER NOT NULL DEFAULT 0, ticket_tries INTEGER NOT NULL DEFAULT 0, ticket_next REAL, ticket_busy REAL);
 CREATE INDEX IF NOT EXISTS alarms_client ON alarms (client_id, state, last_seen);
 CREATE UNIQUE INDEX IF NOT EXISTS alarms_open_once ON alarms (client_id, dedupe) WHERE state='open';
 CREATE TABLE IF NOT EXISTS alarm_rules (client_id TEXT PRIMARY KEY, rules TEXT NOT NULL, sla TEXT NOT NULL,
-  updated_by TEXT, updated_at REAL);
+  updated_by TEXT, updated_at REAL, overrides TEXT, tickets TEXT);
 CREATE TABLE IF NOT EXISTS domain_history (client_id TEXT NOT NULL, env TEXT NOT NULL, host_key TEXT NOT NULL,
   role TEXT NOT NULL, domain TEXT NOT NULL, state TEXT NOT NULL, planned INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL,
   job_id TEXT);
@@ -58,6 +60,13 @@ CREATE TABLE IF NOT EXISTS uptime_daily (client_id TEXT NOT NULL, env TEXT NOT N
   observed_seconds REAL NOT NULL, down_seconds REAL NOT NULL, uptime_pct REAL NOT NULL, computed_at REAL NOT NULL,
   PRIMARY KEY (client_id, env, date));
 """
+# columns added after the first release (app.init_db adds them to an existing database)
+MIGRATIONS = {"alarms": [("ticket_system", "TEXT"), ("ticket_key", "TEXT"), ("ticket_url", "TEXT"),
+                         ("ticket_error", "TEXT"), ("ticket_sev", "TEXT"),
+                         ("ticket_cleared", "INTEGER NOT NULL DEFAULT 0"),
+                         ("ticket_tries", "INTEGER NOT NULL DEFAULT 0"), ("ticket_next", "REAL"),
+                         ("ticket_busy", "REAL")],
+              "alarm_rules": [("overrides", "TEXT"), ("tickets", "TEXT")]}
 
 
 def isoz(t):
@@ -241,19 +250,37 @@ LABELS = {"cpu": "CPU", "mem": "Memory", "disk": "Disk"}
 CLEAR_MARGIN = 1.0          # an open alarm clears once the value is this far below its warning threshold
 
 
+DEFAULT_TICKETS = {"enabled": False, "severities": ["critical"], "system": None}
+SEVERITIES = ("warning", "critical")
+TICKET_SYSTEMS = ("jira", "servicenow")
+
+
 def get_rules(c, cid):
-    r = c.execute("SELECT rules, sla FROM alarm_rules WHERE client_id=?", (cid,)).fetchone()
-    if not r:
-        return {"rules": [dict(x) for x in DEFAULT_RULES], "sla": dict(DEFAULT_SLA)}
+    """{rules, sla, overrides, tickets} for a client (defaults until someone saves them)."""
     import json
-    return {"rules": json.loads(r["rules"]), "sla": json.loads(r["sla"])}
+    r = c.execute("SELECT * FROM alarm_rules WHERE client_id=?", (cid,)).fetchone()
+    if not r:
+        return {"rules": [dict(x) for x in DEFAULT_RULES], "sla": dict(DEFAULT_SLA), "overrides": [],
+                "tickets": dict(DEFAULT_TICKETS)}
+    return {"rules": json.loads(r["rules"]), "sla": json.loads(r["sla"]),
+            "overrides": json.loads(r["overrides"] or "[]"),
+            "tickets": dict(DEFAULT_TICKETS, **json.loads(r["tickets"] or "{}"))}
 
 
-def _pct(v, what):
+def rules_for(rules, overrides, env):
+    """{metric: rule} for one environment: its overrides, the client's defaults for the rest."""
+    out = {r["metric"]: r for r in rules}
+    for o in overrides or []:
+        if env is not None and o.get("env") == env and o.get("metric") in out:
+            out[o["metric"]] = o
+    return out
+
+
+def _pct(v, what, low=0):
     if v is None:
         return None
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 100:
-        raise ValueError(f"{what} must be a number between 0 and 100, or empty.")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not ((low <= v <= 100) if low else (0 < v <= 100)):
+        raise ValueError(f"{what} must be a number between {low} and 100, or empty.")
     return round(float(v), 1) if v != int(v) else int(v)
 
 
@@ -287,12 +314,71 @@ def clean_rules(body):
     return {"rules": [rules[m] for m in RULE_METRICS], "sla": sla}
 
 
+def clean_overrides(items, envs):
+    """Per-environment levels from PUT alarm-rules. envs: the client's environment names."""
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise ValueError("overrides must be a list.")
+    out, seen = [], set()
+    by_lower = {e.lower(): e for e in envs}
+    for o in items:
+        if not isinstance(o, dict):
+            raise ValueError("Each override needs env, metric, warn, crit and for_minutes.")
+        env = by_lower.get(str(o.get("env") or "").strip().lower())
+        if not env:
+            raise ValueError(f"There's no environment called {str(o.get('env') or '').strip() or '(empty)'}.")
+        m = o.get("metric")
+        if m not in RULE_METRICS:
+            raise ValueError(f"{env}: each override needs a metric: cpu, mem or disk.")
+        if (env, m) in seen:
+            raise ValueError(f"{env}: {LABELS[m]} is overridden twice.")
+        seen.add((env, m))
+        what = f"{env} {LABELS[m]}"
+        warn, crit = _pct(o.get("warn"), f"{what} warning", low=1), _pct(o.get("crit"), f"{what} critical", low=1)
+        if warn is not None and crit is not None and crit <= warn:
+            raise ValueError(f"{what}: the critical threshold must be above the warning one.")
+        fm = o.get("for_minutes", 0)
+        if isinstance(fm, bool) or not isinstance(fm, int) or not 0 <= fm <= 120:
+            raise ValueError(f"{what}: for_minutes must be a whole number from 0 to 120.")
+        out.append({"env": env, "metric": m, "warn": warn, "crit": crit, "for_minutes": fm})
+    return out
+
+
+def clean_tickets(t, connected_systems, default_system):
+    """The tickets settings from PUT alarm-rules. connected_systems: the ticketing systems set up for the client."""
+    if t is None:
+        return None
+    if not isinstance(t, dict):
+        raise ValueError("tickets must be an object with enabled, severities and system.")
+    enabled = t.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("tickets.enabled must be true or false.")
+    sev = t.get("severities", DEFAULT_TICKETS["severities"])
+    if not isinstance(sev, list) or any(x not in SEVERITIES for x in sev):
+        raise ValueError("tickets.severities can be warning and critical.")
+    system = t.get("system") or default_system
+    if system not in TICKET_SYSTEMS:
+        raise ValueError("tickets.system must be jira or servicenow.")
+    if enabled and system not in connected_systems:
+        raise ValueError("Connect Jira or ServiceNow first")
+    if enabled and not sev:
+        raise ValueError("Choose which severities raise a ticket.")
+    return {"enabled": enabled, "severities": [x for x in SEVERITIES if x in sev], "system": system}
+
+
 def put_rules(c, cid, clean, who, now=None):
+    """clean: {rules, sla} and optionally overrides and tickets (left as they were when missing)."""
     import json
-    c.execute("INSERT INTO alarm_rules (client_id, rules, sla, updated_by, updated_at) VALUES (?,?,?,?,?) "
-              "ON CONFLICT(client_id) DO UPDATE SET rules=excluded.rules, sla=excluded.sla, "
-              "updated_by=excluded.updated_by, updated_at=excluded.updated_at",
-              (cid, json.dumps(clean["rules"]), json.dumps(clean["sla"]), who, now or time.time()))
+    have = get_rules(c, cid)
+    overrides = clean.get("overrides") if clean.get("overrides") is not None else have["overrides"]
+    tickets = clean.get("tickets") if clean.get("tickets") is not None else have["tickets"]
+    c.execute("INSERT INTO alarm_rules (client_id, rules, sla, overrides, tickets, updated_by, updated_at) "
+              "VALUES (?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET rules=excluded.rules, sla=excluded.sla, "
+              "overrides=excluded.overrides, tickets=excluded.tickets, updated_by=excluded.updated_by, "
+              "updated_at=excluded.updated_at",
+              (cid, json.dumps(clean["rules"]), json.dumps(clean["sla"]), json.dumps(overrides), json.dumps(tickets),
+               who, now or time.time()))
 
 
 # ---------------------------------------------------------------- alarms: open, escalate, clear
@@ -302,7 +388,9 @@ def alarm_view(r):
             "threshold": None if r["threshold"] is None else (int(r["threshold"]) if r["threshold"] == int(r["threshold"])
                                                                else r["threshold"]),
             "state": r["state"], "first_seen": isoz(r["first_seen"]), "last_seen": isoz(r["last_seen"]),
-            "cleared_at": isoz(r["cleared_at"]), "acked_by": r["acked_by"], "acked_at": isoz(r["acked_at"])}
+            "cleared_at": isoz(r["cleared_at"]), "acked_by": r["acked_by"], "acked_at": isoz(r["acked_at"]),
+            "ticket": {"key": r["ticket_key"], "url": r["ticket_url"]} if r["ticket_key"] else None,
+            "ticket_error": r["ticket_error"] or None}
 
 
 def _held(c, cid, host, metric, mount, threshold, minutes, now):
@@ -346,18 +434,24 @@ def upsert_alarm(c, cid, dedupe, now, **f):
     return "opened", cur.lastrowid
 
 
+def ticket_backoff(tries):
+    """Seconds to wait before trying a ticket again after `tries` failures: 1, 2, 4 ... minutes, at most an hour."""
+    return min(60 * 2 ** max(tries - 1, 0), 3600) - 5      # a little under, so the next round's tick qualifies
+
+
 def clear_alarm(c, alarm_id, now):
     c.execute("UPDATE alarms SET state='cleared', cleared_at=?, last_seen=? WHERE id=? AND state='open'",
               (now, now, alarm_id))
 
 
-def evaluate(c, cid, by_host, envs, rules, now):
+def evaluate(c, cid, by_host, envs, rules, now, overrides=None):
     """Check this round's samples against the rules: open, escalate, keep or clear one alarm per host, metric and
-    mount. by_host: {host: [(metric, mount, value, source)]}; envs: {host: env}. Returns [(event, alarm id)] for the
-    alarms opened or escalated (the ones worth an email)."""
-    rule_of = {r["metric"]: r for r in rules}
+    mount. by_host: {host: [(metric, mount, value, source)]}; envs: {host: env}; overrides: per-environment levels
+    that beat the client's rules. Returns [(event, alarm id)] for the alarms opened or escalated (the ones worth an
+    email)."""
     events = []
     for host, values in by_host.items():
+        rule_of = rules_for(rules, overrides, envs.get(host))
         seen = set()
         for metric, mount, value, _src in values:
             rule = rule_of.get(metric)
