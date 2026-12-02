@@ -88,6 +88,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- Both review notes fixed (`e58d0f1`): `EnvDrawer.jsx` `LiveLogsTab` skips `GET .../logs` for viewers and shows "Reading logs needs the operator role." (also on 403); `LiveSettings.jsx` `OciMonitoringPanel` tracks dirty environments and only `PUT`s changed compartments.
 - (Claude, review, non-blocking) `EnvDrawer.jsx` `LiveLogsTab`: `GET .../logs` is operator-only, so for a viewer it
   returns 403 and the tab says "No logs available for this environment yet". Please show "Reading logs needs the
   operator role" when `canOperate` is false (and skip the GET), instead of the empty state.
