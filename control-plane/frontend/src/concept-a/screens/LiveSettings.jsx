@@ -120,6 +120,7 @@ function OciMonitoringPanel({ client, canEdit, run }) {
   const [source, setSource] = useState(null);
   const [loading, setLoading] = useState(true);
   const [compartments, setCompartments] = useState({});
+  const [savedCompartments, setSavedCompartments] = useState({});
   const [savingEnv, setSavingEnv] = useState(null);
   const [testingEnv, setTestingEnv] = useState(null);
   const [testResult, setTestResult] = useState({});
@@ -132,6 +133,7 @@ function OciMonitoringPanel({ client, canEdit, run }) {
         const map = {};
         for (const e of d?.envs || []) map[e.env] = e.oci_compartment || "";
         setCompartments(map);
+        setSavedCompartments(map);
       })
       .catch(() => setSource(null))
       .finally(() => setLoading(false));
@@ -141,13 +143,39 @@ function OciMonitoringPanel({ client, canEdit, run }) {
 
   const envRows = client.envs || [];
   const sourceEnvMap = Object.fromEntries((source?.envs || []).map((e) => [e.env, e]));
+  const isDirty = (envName) => (compartments[envName] ?? "").trim() !== (savedCompartments[envName] ?? "").trim();
+  const dirtyEnvs = envRows.map((e) => e.name).filter(isDirty);
 
   const saveCompartment = async (envName) => {
+    if (!isDirty(envName)) return;
+    const val = (compartments[envName] || "").trim();
     setSavingEnv(envName);
-    await run(async () => {
-      await put(`/api/clients/${cid}/environments/${encodeURIComponent(envName)}/oci`, { compartment_id: (compartments[envName] || "").trim() });
+    const ok = await run(async () => {
+      await put(`/api/clients/${cid}/environments/${encodeURIComponent(envName)}/oci`, { compartment_id: val });
+      setSavedCompartments((prev) => ({ ...prev, [envName]: val }));
+      setCompartments((prev) => ({ ...prev, [envName]: val }));
       loadSource();
     }, `Saved OCI compartment for ${envName}.`);
+    if (!ok) {
+      // Keep dirty state on failure so the user can retry.
+    }
+    setSavingEnv(null);
+  };
+
+  const saveAllChanged = async () => {
+    if (!dirtyEnvs.length) return;
+    setSavingEnv("__all__");
+    await run(async () => {
+      const updates = {};
+      for (const envName of dirtyEnvs) {
+        const val = (compartments[envName] || "").trim();
+        await put(`/api/clients/${cid}/environments/${encodeURIComponent(envName)}/oci`, { compartment_id: val });
+        updates[envName] = val;
+      }
+      setSavedCompartments((prev) => ({ ...prev, ...updates }));
+      setCompartments((prev) => ({ ...prev, ...updates }));
+      loadSource();
+    }, `Saved OCI compartment for ${dirtyEnvs.join(", ")}.`);
     setSavingEnv(null);
   };
 
@@ -174,6 +202,7 @@ function OciMonitoringPanel({ client, canEdit, run }) {
           {envRows.map((e) => {
             const se = sourceEnvMap[e.name];
             const res = testResult[e.name];
+            const dirty = isDirty(e.name);
             return (
               <div key={e.name} className="py-3.5 first:pt-1 last:pb-0">
                 <div className="flex flex-wrap items-center gap-2 mb-2">
@@ -192,8 +221,8 @@ function OciMonitoringPanel({ client, canEdit, run }) {
                   />
                   {canEdit && (
                     <>
-                      <Button size="sm" variant="primary" icon={savingEnv === e.name ? Loader2 : Check} disabled={savingEnv === e.name} onClick={() => saveCompartment(e.name)}>
-                        Save
+                      <Button size="sm" variant="primary" icon={savingEnv === e.name ? Loader2 : Check} disabled={!dirty || savingEnv === e.name || savingEnv === "__all__"} onClick={() => saveCompartment(e.name)}>
+                        {dirty ? "Save" : "No changes"}
                       </Button>
                       <Button size="sm" icon={testingEnv === e.name ? Loader2 : Send} disabled={testingEnv === e.name} onClick={() => testOci(e.name)}>
                         Test OCI access
@@ -209,6 +238,13 @@ function OciMonitoringPanel({ client, canEdit, run }) {
               </div>
             );
           })}
+          {canEdit && envRows.length > 1 && (
+            <div className="flex items-center justify-end gap-3 pt-3">
+              <Button size="sm" variant="primary" icon={savingEnv === "__all__" ? Loader2 : Check} disabled={!dirtyEnvs.length || savingEnv != null} onClick={saveAllChanged}>
+                {dirtyEnvs.length ? `Save ${dirtyEnvs.length} changed` : "No changes"}
+              </Button>
+            </div>
+          )}
           {!canEdit && <p className="pt-3 text-[12px] text-muted/80">Read-only for viewers.</p>}
         </div>
       )}
