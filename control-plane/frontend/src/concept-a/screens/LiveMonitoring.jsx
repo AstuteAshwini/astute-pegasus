@@ -1,14 +1,14 @@
 // Monitoring on live data: host metrics (CPU, memory, disk), domain states, connector health,
 // TLS certificates, and recent failed jobs per customer.
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing, Cloud, Radio, ArrowRight, Settings2, Download } from "lucide-react";
+import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing, Cloud, Radio, ArrowRight, Settings2, Download, HardDrive, ArrowUpDown } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, Pill, PageHeader, Drawer, Field, inputCls, StateDot, TierTag, Segmented } from "../kit.jsx";
 import { useShell } from "../App.jsx";
 import { get, post, put } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
 import JobConsole from "../parts/JobConsole.jsx";
-import { MetricChart } from "../parts/MetricChart.jsx";
+import { MetricChart, DualSeriesChart, useHostTraffic, fmtBps, fmtIops } from "../parts/MetricChart.jsx";
 import { useClient, useGet, useNotice, Loading, EmptyBox, NoClient, Banner, fmtTime } from "../liveKit.jsx";
 
 const STATE = { running: "Running", stopped: "Stopped", unknown: "Unknown", unreachable: "Unreachable", partial: "Partly running" };
@@ -43,6 +43,7 @@ function ClientMonitoring({ client }) {
   const [mount, setMount] = useState("/u01");
   const [series, setSeries] = useState(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
+  const [ioUnit, setIoUnit] = useState("bps");
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   const { run, view } = useNotice();
@@ -106,6 +107,7 @@ function ClientMonitoring({ client }) {
 
   const availableMounts = activeHost?.disk?.map((d) => d.mount) || [];
   const activeMount = availableMounts.includes(mount) ? mount : (availableMounts[0] || "/u01");
+  const traffic = useHostTraffic(cid, activeHost?.host, range, ioUnit);
 
   useEffect(() => {
     if (!activeHost?.host) { setSeries(null); return; }
@@ -214,6 +216,46 @@ function ClientMonitoring({ client }) {
             />
           )}
         </Panel>
+
+        {hosts.length > 0 && (
+          <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
+            <Panel>
+              <PanelHead icon={HardDrive}
+                title={<span>Disk activity <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>}
+                action={
+                  <Segmented size="sm" layoutId="mon-io-unit" ariaLabel="Disk activity unit" value={ioUnit} onChange={setIoUnit}
+                    options={[{ value: "bps", label: "Throughput" }, { value: "iops", label: "IOPS" }]} />
+                } />
+              <DualSeriesChart
+                series={[
+                  { label: "Read", points: traffic.io.read },
+                  { label: "Write", points: traffic.io.write },
+                ]}
+                stepSeconds={traffic.io.step}
+                range={range}
+                formatValue={ioUnit === "iops" ? fmtIops : fmtBps}
+                loading={traffic.io.loading}
+                ariaLabel={`Disk activity for ${activeHost.host}`}
+              />
+            </Panel>
+
+            <Panel>
+              <PanelHead icon={ArrowUpDown}
+                title={<span>Network traffic <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>} />
+              <DualSeriesChart
+                series={[
+                  { label: "In", points: traffic.net.inPts },
+                  { label: "Out", points: traffic.net.outPts },
+                ]}
+                stepSeconds={traffic.net.step}
+                range={range}
+                formatValue={fmtBps}
+                loading={traffic.net.loading}
+                ariaLabel={`Network traffic for ${activeHost.host}`}
+              />
+            </Panel>
+          </div>
+        )}
 
         {hosts.length > 0 && (
           <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
@@ -418,6 +460,16 @@ function HostTile({ h, selected, onSelect }) {
           ))}
         </div>
       )}
+      <div className="mt-3 grid grid-cols-2 gap-2 border-t border-fg/[0.06] pt-2.5 text-[11px]">
+        <div>
+          <span className="block text-[10px] uppercase tracking-wider text-muted/70">Disk R / W</span>
+          <span className="font-mono tabular text-fg">{fmtBps(h.io?.read_bps)} / {fmtBps(h.io?.write_bps)}</span>
+        </div>
+        <div>
+          <span className="block text-[10px] uppercase tracking-wider text-muted/70">Net In / Out</span>
+          <span className="font-mono tabular text-fg">{fmtBps(h.net?.in_bps)} / {fmtBps(h.net?.out_bps)}</span>
+        </div>
+      </div>
     </button>
   );
 }

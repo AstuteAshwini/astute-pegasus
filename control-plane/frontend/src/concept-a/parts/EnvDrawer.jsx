@@ -13,7 +13,7 @@ import { jobs, DOMAIN_STATES, people } from "../../shared/data.js";
 import { get, post } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
 import { Button, Pill, Segmented, StateDot, TierTag, Drawer, Field, inputCls, Confirm, ease, dots } from "../kit.jsx";
-import { MultiHostChart, HOST_COLORS } from "./MetricChart.jsx";
+import { MultiHostChart, DualSeriesChart, useHostTraffic, fmtBps, fmtIops, HOST_COLORS } from "./MetricChart.jsx";
 import { Loading, EmptyBox, fmtTime } from "../liveKit.jsx";
 import { useShell } from "../App.jsx";
 import { envExtras, logFiles, logLines, envLink, signinLink, PS_CFG_HOME } from "../fleetExtras.js";
@@ -431,6 +431,9 @@ function LiveMonitoringTab({ env, x, run, canOperate, openLogs }) {
   const usageByHost = Object.fromEntries(usage.map((u) => [u.host, u]));
   const selServer = focus ? x.servers.find((s) => s.host === focus) : null;
   const selUsage = focus ? usageByHost[focus] : null;
+  const [ioUnit, setIoUnit] = useState("bps");
+  const trafficHost = focus || hosts[0] || null;
+  const traffic = useHostTraffic(cid, trafficHost, range, ioUnit);
 
   return (
     <div className="space-y-4">
@@ -529,6 +532,50 @@ function LiveMonitoringTab({ env, x, run, canOperate, openLogs }) {
               </>
             )}
             <Button size="sm" variant="ghost" icon={FileText} className="ml-auto" onClick={() => openLogs(focus)}>Open logs</Button>
+          </div>
+        </div>
+      )}
+
+      {trafficHost && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-fg/[0.08] bg-well pt-4 day:bg-white">
+            <div className="mb-2 flex flex-wrap items-center gap-2 px-5">
+              <span className="text-[13px] font-semibold text-fg">Disk activity</span>
+              <span className="font-mono text-[11.5px] text-muted">{trafficHost}</span>
+              <div className="ml-auto">
+                <Segmented size="sm" layoutId="env-io-unit" ariaLabel="Environment disk activity unit" value={ioUnit} onChange={setIoUnit}
+                  options={[{ value: "bps", label: "Throughput" }, { value: "iops", label: "IOPS" }]} />
+              </div>
+            </div>
+            <DualSeriesChart
+              series={[
+                { label: "Read", points: traffic.io.read },
+                { label: "Write", points: traffic.io.write },
+              ]}
+              stepSeconds={traffic.io.step}
+              range={range}
+              formatValue={ioUnit === "iops" ? fmtIops : fmtBps}
+              loading={traffic.io.loading}
+              ariaLabel={`Disk activity for ${trafficHost}`}
+            />
+          </div>
+
+          <div className="rounded-xl border border-fg/[0.08] bg-well pt-4 day:bg-white">
+            <div className="mb-2 flex flex-wrap items-center gap-2 px-5">
+              <span className="text-[13px] font-semibold text-fg">Network traffic</span>
+              <span className="font-mono text-[11.5px] text-muted">{trafficHost}</span>
+            </div>
+            <DualSeriesChart
+              series={[
+                { label: "In", points: traffic.net.inPts },
+                { label: "Out", points: traffic.net.outPts },
+              ]}
+              stepSeconds={traffic.net.step}
+              range={range}
+              formatValue={fmtBps}
+              loading={traffic.net.loading}
+              ariaLabel={`Network traffic for ${trafficHost}`}
+            />
           </div>
         </div>
       )}
