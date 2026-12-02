@@ -1,23 +1,18 @@
 // Monitoring on live data: host metrics (CPU, memory, disk), domain states, connector health,
 // TLS certificates, and recent failed jobs per customer.
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, Gauge, BellRing, Cloud, Radio, ArrowRight, Settings2, Download, HardDrive, ArrowUpDown } from "lucide-react";
+import { Activity, Server, Cable, Lock, RefreshCw, CircleAlert, Check, Pencil, Loader2, ExternalLink, History, BellRing, Cloud, Radio, ArrowRight, Settings2, Download } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { Panel, PanelHead, Button, Pill, PageHeader, Drawer, Field, inputCls, StateDot, TierTag, Segmented } from "../kit.jsx";
 import { useShell } from "../App.jsx";
 import { get, post, put } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
 import JobConsole from "../parts/JobConsole.jsx";
-import { MetricChart, DualSeriesChart, useHostTraffic, fmtBps, fmtIops } from "../parts/MetricChart.jsx";
+import { HostMetricsGrid, fmtBps } from "../parts/MetricChart.jsx";
 import { useClient, useGet, useNotice, Loading, EmptyBox, NoClient, Banner, fmtTime } from "../liveKit.jsx";
 
 const STATE = { running: "Running", stopped: "Stopped", unknown: "Unknown", unreachable: "Unreachable", partial: "Partly running" };
 const RANGES = ["1h", "6h", "24h", "7d"];
-const METRICS = [
-  { value: "cpu", label: "CPU" },
-  { value: "mem", label: "Memory" },
-  { value: "disk", label: "Disk" },
-];
 
 export default function LiveMonitoring() {
   const { client, loading } = useClient();
@@ -27,7 +22,7 @@ export default function LiveMonitoring() {
 
 function ClientMonitoring({ client }) {
   const cid = client.id;
-  const { go } = useShell();
+  const { route, go } = useShell();
   const { checkAll, me } = useLive();
   const canOperate = me?.roleId !== "viewer";
   const certs = useGet(`/api/clients/${cid}/certs`, { every: 30000 });
@@ -37,14 +32,28 @@ function ClientMonitoring({ client }) {
   const [alarmState, setAlarmState] = useState("open");
   const [alarms, setAlarms] = useState(null);
   const [alarmsLoading, setAlarmsLoading] = useState(true);
-  const [range, setRange] = useState("6h");
-  const [metric, setMetric] = useState("cpu");
-  const [selectedHost, setSelectedHost] = useState(null);
-  const [mount, setMount] = useState("/u01");
-  const [series, setSeries] = useState(null);
-  const [seriesLoading, setSeriesLoading] = useState(false);
-  const [ioUnit, setIoUnit] = useState("bps");
+
+  const urlParams = new URLSearchParams(route.split("?")[1] || "");
+  const urlHost = urlParams.get("host");
+  const urlRange = RANGES.includes(urlParams.get("range")) ? urlParams.get("range") : null;
+
+  const [range, setRange] = useState(() => urlRange || "6h");
+  const [selectedHost, setSelectedHost] = useState(() => urlHost || null);
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
+
+  useEffect(() => {
+    if (urlHost) setSelectedHost(urlHost);
+    if (urlRange) setRange(urlRange);
+  }, [urlHost, urlRange]);
+
+  const updateSelection = (nextHost, nextRange) => {
+    setSelectedHost(nextHost);
+    setRange(nextRange);
+    const qs = new URLSearchParams();
+    if (nextHost) qs.set("host", nextHost);
+    if (nextRange) qs.set("range", nextRange);
+    go(`monitoring?${qs.toString()}`);
+  };
 
   const { run, view } = useNotice();
   const [job, setJob] = useState(null);
@@ -105,23 +114,6 @@ function ClientMonitoring({ client }) {
     return hosts.find((h) => h.host === selectedHost) || hosts[0];
   }, [hosts, selectedHost]);
 
-  const availableMounts = activeHost?.disk?.map((d) => d.mount) || [];
-  const activeMount = availableMounts.includes(mount) ? mount : (availableMounts[0] || "/u01");
-  const traffic = useHostTraffic(cid, activeHost?.host, range, ioUnit);
-
-  useEffect(() => {
-    if (!activeHost?.host) { setSeries(null); return; }
-    let stop = false;
-    setSeriesLoading(true);
-    const qs = new URLSearchParams({ host: activeHost.host, metric, range });
-    if (metric === "disk" && activeMount) qs.set("mount", activeMount);
-    get(`/api/clients/${cid}/metrics?${qs}`)
-      .then((d) => { if (!stop) setSeries(d); })
-      .catch(() => { if (!stop) setSeries(null); })
-      .finally(() => { if (!stop) setSeriesLoading(false); });
-    return () => { stop = true; };
-  }, [cid, activeHost?.host, metric, range, activeMount]);
-
   const domains = client.envs.flatMap((e) => e.servers.map((s) => ({ ...s, env: e.name, tier: e.tier })));
   const notRunning = domains.filter((d) => d.state !== "running");
   const failed = (client.jobs || []).filter((j) => ["failed", "expired"].includes(j.status)).slice(0, 8);
@@ -130,10 +122,6 @@ function ClientMonitoring({ client }) {
   const warnDays = c?.warn_days ?? 30;
   const certRows = c?.certs || [];
   const certBad = certRows.filter((x) => x.error || (x.days_left != null && x.days_left <= warnDays));
-
-  const currentMetricVal = activeHost
-    ? (metric === "cpu" ? activeHost.cpu : metric === "mem" ? activeHost.mem : activeHost.disk?.find((d) => d.mount === activeMount)?.used_pct ?? null)
-    : null;
 
   const downloadReport = () => run(async () => {
     const res = await fetch(`/api/clients/${cid}/usage-report?month=${encodeURIComponent(reportMonth)}`, {
@@ -161,7 +149,6 @@ function ClientMonitoring({ client }) {
         sub="Host metrics, domain availability, the connector, and TLS certificates."
         actions={
           <>
-            <Segmented layoutId="mon-range" ariaLabel="Metric time range" value={range} onChange={setRange} options={RANGES} />
             <input type="month" aria-label="Usage report month" value={reportMonth} onChange={(e) => setReportMonth(e.target.value)}
               className={cx(inputCls, "h-9 !w-[175px] shrink-0 text-[12.5px]")} />
             <Button icon={Download} onClick={downloadReport}>Usage CSV</Button>
@@ -181,86 +168,40 @@ function ClientMonitoring({ client }) {
       {/* Data-source panel */}
       {sourceInfo && <DataSourcePanel source={sourceInfo} canOperate={canOperate} onConfigure={() => go("settings")} />}
 
-      {/* Host metrics chart & tiles */}
+      {/* Host metrics toolbar, charts & tiles */}
       <div className="mb-5 space-y-4">
-        <Panel>
-          <PanelHead icon={Gauge}
-            title={activeHost ? <span>{metric === "cpu" ? "CPU" : metric === "mem" ? "Memory" : "Disk"} <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span> : "Host metrics"}
-            meta={activeHost ? `${activeHost.env} · via ${activeHost.source === "oci" ? "OCI Monitoring" : "SSH"} · sampled ${ago(activeHost.sampled_at)}` : "CPU, memory and disk"}
-            action={
-              <div className="flex flex-wrap items-center gap-2">
-                {currentMetricVal != null && (
-                  <Pill tone={currentMetricVal >= 85 ? "orange" : "teal"}>{currentMetricVal.toFixed(1)}%</Pill>
-                )}
-                {metric === "disk" && availableMounts.length > 1 && (
-                  <select aria-label="Disk mount" value={activeMount} onChange={(e) => setMount(e.target.value)}
-                    className={cx(inputCls, "h-8 w-auto min-w-[90px] font-mono text-[12px]")}>
-                    {availableMounts.map((m) => <option key={m} value={m} className="bg-raised">{m}</option>)}
-                  </select>
-                )}
-                <Segmented size="sm" layoutId="mon-metric" ariaLabel="Metric type" value={metric} onChange={setMetric} options={METRICS} />
-              </div>
-            } />
-          {usageLoading && !hosts.length ? (
-            <Loading text="Loading host metrics…" />
-          ) : !hosts.length ? (
-            <div className="px-5 pb-5"><EmptyBox>No data collected yet.</EmptyBox></div>
-          ) : (
-            <MetricChart
-              points={series?.points || []}
-              stepSeconds={series?.step_seconds || 300}
-              range={range}
-              threshold={metric === "mem" ? 90 : 85}
-              loading={seriesLoading}
-              emptyText="No data collected yet for this range."
-            />
+        <div className="flex flex-wrap items-center gap-3">
+          {hosts.length > 0 && (
+            <label className="flex min-w-0 items-center gap-2 text-[12.5px]">
+              <span className="font-medium text-muted">Server</span>
+              <select aria-label="Server" value={activeHost?.host || ""}
+                onChange={(e) => updateSelection(e.target.value, range)}
+                className={cx(inputCls, "h-9 w-auto max-w-full font-mono text-[12.5px]")}>
+                {hosts.map((h) => (
+                  <option key={`${h.env}|${h.host}`} value={h.host} className="bg-raised">
+                    {h.host} · {h.env} · {(h.source || "ssh").toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
-        </Panel>
-
-        {hosts.length > 0 && (
-          <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
-            <Panel>
-              <PanelHead icon={HardDrive}
-                title={<span>Disk activity <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>}
-                action={
-                  <Segmented size="sm" layoutId="mon-io-unit" ariaLabel="Disk activity unit" value={ioUnit} onChange={setIoUnit}
-                    options={[{ value: "bps", label: "Throughput" }, { value: "iops", label: "IOPS" }]} />
-                } />
-              <DualSeriesChart
-                series={[
-                  { label: "Read", points: traffic.io.read },
-                  { label: "Write", points: traffic.io.write },
-                ]}
-                stepSeconds={traffic.io.step}
-                range={range}
-                formatValue={ioUnit === "iops" ? fmtIops : fmtBps}
-                loading={traffic.io.loading}
-                ariaLabel={`Disk activity for ${activeHost.host}`}
-              />
-            </Panel>
-
-            <Panel>
-              <PanelHead icon={ArrowUpDown}
-                title={<span>Network traffic <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>} />
-              <DualSeriesChart
-                series={[
-                  { label: "In", points: traffic.net.inPts },
-                  { label: "Out", points: traffic.net.outPts },
-                ]}
-                stepSeconds={traffic.net.step}
-                range={range}
-                formatValue={fmtBps}
-                loading={traffic.net.loading}
-                ariaLabel={`Network traffic for ${activeHost.host}`}
-              />
-            </Panel>
+          <div className="sm:ml-auto">
+            <Segmented layoutId="mon-range" ariaLabel="Metric time range" value={range} onChange={(r) => updateSelection(activeHost?.host || selectedHost, r)} options={RANGES} />
           </div>
+        </div>
+
+        {usageLoading && !hosts.length ? (
+          <Panel><Loading text="Loading host metrics…" /></Panel>
+        ) : !hosts.length ? (
+          <Panel className="p-5"><EmptyBox>No data collected yet.</EmptyBox></Panel>
+        ) : (
+          <HostMetricsGrid cid={cid} hostObj={activeHost} range={range} columns={2} every={30000} />
         )}
 
         {hosts.length > 0 && (
           <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
             {hosts.map((h) => (
-              <HostTile key={`${h.env}|${h.host}`} h={h} selected={activeHost?.host === h.host} onSelect={() => setSelectedHost(h.host)} />
+              <HostTile key={`${h.env}|${h.host}`} h={h} selected={activeHost?.host === h.host} onSelect={() => updateSelection(h.host, range)} />
             ))}
           </div>
         )}

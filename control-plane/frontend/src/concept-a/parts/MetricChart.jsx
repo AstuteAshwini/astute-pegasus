@@ -1,9 +1,13 @@
 // Live time-series chart for host metrics (GET /api/clients/<cid>/metrics).
 // Brand colours only (enforced by brand-lint.mjs). Gaps are left out, never zero-filled.
 import { useEffect, useId, useState } from "react";
+import { Gauge, Cpu, HardDrive, ArrowUpDown } from "lucide-react";
 import { cx } from "../../shared/ui.jsx";
 import { get } from "../../api/client.js";
+import { ago } from "../../api/live.jsx";
 import { useShell } from "../App.jsx";
+import { Panel, PanelHead, Pill, Segmented, inputCls } from "../kit.jsx";
+import { useGet } from "../liveKit.jsx";
 
 export function fmtBps(v) {
   if (v == null || Number.isNaN(v)) return "–";
@@ -98,7 +102,19 @@ function segPath(seg) {
   return { line: d, area: `${d} L${seg[seg.length - 1].x.toFixed(2)},100 L${seg[0].x.toFixed(2)},100 Z` };
 }
 
-export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit = "%", threshold = 85, loading = false, emptyText = "No data collected yet." }) {
+export function MetricChart({
+  points = [],
+  stepSeconds = 300,
+  range = "6h",
+  unit = "%",
+  threshold = 85,
+  thresholds = null,
+  loading = false,
+  emptyText = "No data collected yet.",
+  heightClass = "h-[160px] sm:h-[220px]",
+  ariaLabel = "Metric history chart",
+  labelBgClass = "bg-surface",
+}) {
   const day = useShell().theme === "day";
   const gid = useId().replace(/:/g, "");
   const [hi, setHi] = useState(null);
@@ -106,13 +122,13 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
   const maxVal = isPct ? 100 : Math.max(4, ...points.map((p) => p.max ?? p.avg ?? 0)) * 1.15;
 
   if (loading && !points.length) {
-    return <div className="flex h-[160px] sm:h-[220px] items-center justify-center text-[12.5px] text-muted">Loading metrics…</div>;
+    return <div className={cx("flex items-center justify-center text-[12.5px] text-muted", heightClass)}>Loading metrics…</div>;
   }
 
   const { segs, coords, t0, t1 } = buildNormalizedSegments(points, stepSeconds, maxVal);
   if (!coords.length) {
     return (
-      <div className="mx-5 mb-5 flex h-[160px] sm:h-[220px] items-center justify-center rounded-xl border border-dashed border-fg/10 text-[13px] text-muted/80">
+      <div className={cx("mx-5 mb-5 flex items-center justify-center rounded-xl border border-dashed border-fg/10 text-[13px] text-muted/80", heightClass)}>
         {emptyText}
       </div>
     );
@@ -120,6 +136,10 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
 
   const ticks = isPct ? [0, 25, 50, 75] : [0, maxVal * 0.25, maxVal * 0.5, maxVal * 0.75].map((v) => Number(v.toFixed(1)));
   const axisTimes = buildTimeTicks(t0, t1, range);
+  const activeThresholds = isPct
+    ? (thresholds || (threshold != null ? [{ value: threshold, label: `alarm at ${threshold}%`, tone: "orange" }] : []))
+    : [];
+  const topThreshold = activeThresholds.length ? Math.min(...activeThresholds.map((t) => t.value)) : null;
 
   const onMove = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -138,8 +158,8 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
 
   return (
     <div className="px-5 pb-4">
-      <div className="relative h-[160px] sm:h-[220px]" onMouseLeave={() => setHi(null)} onMouseMove={onMove}>
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="block h-full w-full overflow-visible" role="img" aria-label="Metric history chart">
+      <div className={cx("relative", heightClass)} onMouseLeave={() => setHi(null)} onMouseMove={onMove}>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="block h-full w-full overflow-visible" role="img" aria-label={ariaLabel}>
           <defs>
             <linearGradient id={`fill-${gid}`} x1="0" x2="0" y1="0" y2="1">
               <stop offset="0%" stopColor="#00C6FF" stopOpacity="0.28" />
@@ -150,9 +170,10 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
             const yPos = 100 - (v / maxVal) * 100;
             return <line key={v} x1="0" x2="100" y1={yPos} y2={yPos} vectorEffect="non-scaling-stroke" stroke={day ? "#003C51" : "#FFFFFF"} strokeOpacity={day ? 0.08 : 0.05} />;
           })}
-          {isPct && threshold != null && (
-            <line x1="0" x2="100" y1={100 - threshold} y2={100 - threshold} vectorEffect="non-scaling-stroke" stroke="#FA9137" strokeOpacity="0.7" strokeDasharray="5 4" />
-          )}
+          {activeThresholds.map((t) => (
+            <line key={t.value} x1="0" x2="100" y1={100 - t.value} y2={100 - t.value} vectorEffect="non-scaling-stroke"
+              stroke={t.tone === "apricot" ? "#FBB273" : "#FA9137"} strokeOpacity="0.75" strokeDasharray="5 4" />
+          ))}
           {segs.map((seg, idx) => {
             if (seg.length < 2) return null;
             const { line, area } = segPath(seg);
@@ -170,19 +191,25 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
 
         {/* Fixed-size HTML Y-axis labels */}
         {ticks.map((v) => (
-          <span key={v} className="pointer-events-none absolute left-1 z-[1] -translate-y-full rounded bg-surface px-1 py-0.5 font-mono text-[11px] leading-none text-muted/75"
+          <span key={v} className={cx("pointer-events-none absolute left-1 z-[1] -translate-y-full rounded px-1 py-0.5 font-mono text-[11px] leading-none text-muted/75", labelBgClass)}
             style={{ top: `${100 - (v / maxVal) * 100}%`, marginTop: -1 }}>
             {v}{unit}
           </span>
         ))}
 
-        {/* Fixed-size threshold tag */}
-        {isPct && threshold != null && (
-          <span className="pointer-events-none absolute left-10 -translate-y-full rounded px-1.5 py-0.5 font-mono text-[11px] leading-tight bg-navy/80 text-orange day:bg-peach day:text-navy"
-            style={{ top: `${100 - threshold}%`, marginTop: -2 }}>
-            alarm at {threshold}%
-          </span>
-        )}
+        {/* Fixed-size threshold tags */}
+        {activeThresholds.map((t) => {
+          const below = t.value >= 92;
+          return (
+            <span key={t.value}
+              className={cx("pointer-events-none absolute left-10 z-[1] rounded px-1.5 py-0.5 font-mono text-[11px] leading-tight",
+                !below && "-translate-y-full",
+                t.tone === "apricot" ? "bg-navy/80 text-warn day:bg-peach day:text-navy" : "bg-navy/80 text-orange day:bg-peach day:text-navy")}
+              style={{ top: `${100 - t.value}%`, marginTop: below ? 2 : -2 }}>
+              {t.label}
+            </span>
+          );
+        })}
 
         {/* Single-point markers (HTML so they stay circular) */}
         {segs.map((seg, idx) => seg.length === 1 && (
@@ -196,7 +223,7 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
             style={{
               left: `${active.x}%`,
               top: `${active.y}%`,
-              borderColor: isPct && threshold != null && active.p.avg >= threshold ? "#FA9137" : strokeColor,
+              borderColor: topThreshold != null && active.p.avg >= topThreshold ? "#FA9137" : strokeColor,
             }} />
         )}
 
@@ -204,7 +231,7 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
           <div className="pointer-events-none absolute top-1 z-10 rounded-lg border border-fg/10 bg-raised px-2.5 py-1.5 text-[11.5px] shadow-pop"
             style={{ left: `calc(${active.x}% + ${active.x > 70 ? -148 : 10}px)` }}>
             <div className="font-mono text-muted/80">{fmtPointTime(active.p.t)}</div>
-            <div className={cx("font-display text-[15px] font-bold tabular", isPct && threshold != null && active.p.avg >= threshold ? "text-risk" : "text-fg")}>
+            <div className={cx("font-display text-[15px] font-bold tabular", topThreshold != null && active.p.avg >= topThreshold ? "text-risk" : "text-fg")}>
               {active.p.avg.toFixed(1)}{unit} <span className="text-[11px] font-normal text-muted">avg</span>
             </div>
             {active.p.max != null && active.p.max !== active.p.avg && (
@@ -518,6 +545,147 @@ export function MultiHostChart({ seriesList = [], stepSeconds = 300, range = "6h
       </div>
       <div className="mt-1.5 flex justify-between font-mono text-[11px] text-muted/70">
         {axisTimes.map((t, i) => <span key={i}>{t}</span>)}
+      </div>
+    </div>
+  );
+}
+
+// Five-panel host metrics view: CPU (full width), Memory + Disk usage, Disk activity + Network traffic.
+// Each panel fetches its own series via useGet in parallel and renders its own loading/empty state.
+export function HostMetricsGrid({ cid, hostObj, range = "6h", columns = 2, every = 30000 }) {
+  const host = hostObj?.host || null;
+  const availableMounts = (hostObj?.disk || []).map((d) => d.mount);
+  const [mount, setMount] = useState("/u01");
+  const activeMount = availableMounts.includes(mount) ? mount : (availableMounts[0] || "/u01");
+  const [ioUnit, setIoUnit] = useState("bps");
+  const ioLayoutId = useId();
+
+  const metricUrl = (m, extra = "") => (cid && host ? `/api/clients/${cid}/metrics?host=${encodeURIComponent(host)}&metric=${m}&range=${range}${extra}` : null);
+
+  const cpuQ = useGet(metricUrl("cpu"), { every });
+  const memQ = useGet(metricUrl("mem"), { every });
+  const diskQ = useGet(metricUrl("disk", activeMount ? `&mount=${encodeURIComponent(activeMount)}` : ""), { every });
+  const ioReadQ = useGet(metricUrl(ioUnit === "iops" ? "disk_read_iops" : "disk_read_bps"), { every });
+  const ioWriteQ = useGet(metricUrl(ioUnit === "iops" ? "disk_write_iops" : "disk_write_bps"), { every });
+  const netInQ = useGet(metricUrl("net_in_bps"), { every });
+  const netOutQ = useGet(metricUrl("net_out_bps"), { every });
+
+  if (!host) return null;
+
+  const diskPct = hostObj?.disk?.find((d) => d.mount === activeMount)?.used_pct ?? null;
+  const rowCls = columns === 1 ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 gap-4 @4xl:grid-cols-2";
+  const cpuMeta = [
+    hostObj?.env,
+    hostObj?.source ? `via ${hostObj.source === "oci" ? "OCI Monitoring" : "SSH"}` : null,
+    hostObj?.sampled_at ? `sampled ${ago(hostObj.sampled_at)}` : null,
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <div className="space-y-4">
+      {/* 1. CPU usage — full width */}
+      <Panel>
+        <PanelHead icon={Gauge}
+          title={<span>CPU usage <span className="ml-1 font-mono text-[13px] font-normal text-muted">{host}</span></span>}
+          meta={cpuMeta}
+          action={hostObj?.cpu != null && <Pill tone={hostObj.cpu >= 85 ? "orange" : "teal"}>{hostObj.cpu.toFixed(1)}%</Pill>} />
+        <MetricChart
+          points={cpuQ.data?.points || []}
+          stepSeconds={cpuQ.data?.step_seconds || 300}
+          range={range}
+          threshold={85}
+          loading={cpuQ.loading}
+          heightClass="h-[160px] sm:h-[280px]"
+          ariaLabel={`CPU usage for ${host}`}
+          emptyText="No data collected yet."
+        />
+      </Panel>
+
+      {/* 2. Memory + Disk usage */}
+      <div className={rowCls}>
+        <Panel>
+          <PanelHead icon={Cpu}
+            title={<span>Memory <span className="ml-1 font-mono text-[13px] font-normal text-muted">{host}</span></span>}
+            action={hostObj?.mem != null && <Pill tone={hostObj.mem >= 90 ? "orange" : "teal"}>{hostObj.mem.toFixed(1)}%</Pill>} />
+          <MetricChart
+            points={memQ.data?.points || []}
+            stepSeconds={memQ.data?.step_seconds || 300}
+            range={range}
+            threshold={90}
+            loading={memQ.loading}
+            ariaLabel={`Memory usage for ${host}`}
+            emptyText="No data collected yet."
+          />
+        </Panel>
+
+        <Panel>
+          <PanelHead icon={HardDrive}
+            title={<span>Disk usage <span className="ml-1 font-mono text-[13px] font-normal text-muted">{host}</span></span>}
+            meta={availableMounts.length === 1 ? activeMount : undefined}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                {availableMounts.length > 1 && (
+                  <select aria-label="Disk mount" value={activeMount} onChange={(e) => setMount(e.target.value)}
+                    className={cx(inputCls, "h-8 w-auto min-w-[90px] font-mono text-[12px]")}>
+                    {availableMounts.map((m) => <option key={m} value={m} className="bg-raised">{m}</option>)}
+                  </select>
+                )}
+                {diskPct != null && (
+                  <Pill tone={diskPct >= 95 ? "orange" : diskPct >= 85 ? "apricot" : "teal"}>{diskPct.toFixed(1)}%</Pill>
+                )}
+              </div>
+            } />
+          <MetricChart
+            points={diskQ.data?.points || []}
+            stepSeconds={diskQ.data?.step_seconds || 300}
+            range={range}
+            thresholds={[
+              { value: 85, label: "warn 85%", tone: "apricot" },
+              { value: 95, label: "crit 95%", tone: "orange" },
+            ]}
+            loading={diskQ.loading}
+            ariaLabel={`Disk usage for ${host} (${activeMount})`}
+            emptyText="No data collected yet."
+          />
+        </Panel>
+      </div>
+
+      {/* 3. Disk activity + Network traffic */}
+      <div className={rowCls}>
+        <Panel>
+          <PanelHead icon={HardDrive}
+            title={<span>Disk activity <span className="ml-1 font-mono text-[13px] font-normal text-muted">{host}</span></span>}
+            action={
+              <Segmented size="sm" layoutId={`io-unit-${ioLayoutId}`} ariaLabel="Disk activity unit" value={ioUnit} onChange={setIoUnit}
+                options={[{ value: "bps", label: "Throughput" }, { value: "iops", label: "IOPS" }]} />
+            } />
+          <DualSeriesChart
+            series={[
+              { label: "Read", points: ioReadQ.data?.points || [] },
+              { label: "Write", points: ioWriteQ.data?.points || [] },
+            ]}
+            stepSeconds={ioReadQ.data?.step_seconds || ioWriteQ.data?.step_seconds || 300}
+            range={range}
+            formatValue={ioUnit === "iops" ? fmtIops : fmtBps}
+            loading={ioReadQ.loading || ioWriteQ.loading}
+            ariaLabel={`Disk activity for ${host}`}
+          />
+        </Panel>
+
+        <Panel>
+          <PanelHead icon={ArrowUpDown}
+            title={<span>Network traffic <span className="ml-1 font-mono text-[13px] font-normal text-muted">{host}</span></span>} />
+          <DualSeriesChart
+            series={[
+              { label: "In", points: netInQ.data?.points || [] },
+              { label: "Out", points: netOutQ.data?.points || [] },
+            ]}
+            stepSeconds={netInQ.data?.step_seconds || netOutQ.data?.step_seconds || 300}
+            range={range}
+            formatValue={fmtBps}
+            loading={netInQ.loading || netOutQ.loading}
+            ariaLabel={`Network traffic for ${host}`}
+          />
+        </Panel>
       </div>
     </div>
   );
