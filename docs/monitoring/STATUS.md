@@ -23,6 +23,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)
   - [x] backend (189016d) · [ ] frontend
 - [ ] P3. OCI boot and block volume backups, button and before patching (contract: P3)
+  - [x] backend (5d33a67) · [ ] frontend
 
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
   - [x] backend (16e5d9f, merged) · [x] frontend (2f04173)
@@ -40,7 +41,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Backend notes (Claude)
 
-- **P3 backend landed** (OCI volume backups). Connector is 0.14.0 (`volumes.backup`, `volumes.list`). Notes for the UI:
+- **P3 backend landed** (5d33a67) (OCI volume backups). Connector is 0.14.0 (`volumes.backup`, `volumes.list`). Notes for the UI:
   - Endpoints and shapes as in the contract, plus the P3 notes there (`oci_hosts` meaning, errors, `last_error`,
     and a new read-only `GET /patching/preview` you can use to show the plan with the backup step).
   - Hide or disable **Back up now** when `oci_hosts` is empty and say why (no compartment / no OCI data yet).
