@@ -611,15 +611,23 @@ function LiveUptimeTab({ env }) {
 // ── Live Logs tab (GET/POST /api/clients/<cid>/environments/<env>/logs) ──────────────────────────
 function LiveLogsTab({ env, canOperate, onJob, connector }) {
   const [logs, setLogs] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(canOperate);
+  const [forbidden, setForbidden] = useState(!canOperate);
   const [selected, setSelected] = useState("");
   const [lines, setLines] = useState(200);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   useEffect(() => {
+    if (!canOperate) {
+      setLoading(false);
+      setForbidden(true);
+      setLogs(null);
+      return;
+    }
     let stop = false;
     setLoading(true);
+    setForbidden(false);
     setErr("");
     get(`/api/clients/${env.clientId}/environments/${encodeURIComponent(env.name)}/logs`)
       .then((d) => {
@@ -628,11 +636,16 @@ function LiveLogsTab({ env, canOperate, onJob, connector }) {
         setLogs(list);
         if (list.length) setSelected(list[0].id);
       })
-      .catch(() => { if (!stop) setLogs(null); })
+      .catch((e) => {
+        if (stop) return;
+        if (e?.status === 403) setForbidden(true);
+        setLogs(null);
+      })
       .finally(() => { if (!stop) setLoading(false); });
     return () => { stop = true; };
-  }, [env.clientId, env.name]);
+  }, [env.clientId, env.name, canOperate]);
 
+  if (!canOperate || forbidden) return <EmptyBox>Reading logs needs the operator role.</EmptyBox>;
   if (loading && !logs) return <Loading text="Loading available logs…" />;
   if (!logs || !logs.length) return <EmptyBox>No logs available for this environment yet.</EmptyBox>;
 
