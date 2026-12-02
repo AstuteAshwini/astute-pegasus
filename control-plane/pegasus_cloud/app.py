@@ -1379,7 +1379,8 @@ def plan_steps(servers, action):
 
 # what each action needs from the connector, for actions newer connectors added
 NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0",
-                 "metrics": "0.10.0", "oci": "0.11.0", "logs": "0.12.0"}
+                 "metrics": "0.10.0", "oci": "0.11.0", "logs": "0.12.0",
+                 "net": "0.13.0"}
 DEFAULT_PARALLEL = 4
 DEFAULT_KEEP_BACKUPS = 2
 # steps that can run on several servers at once: each is put in a phase (consecutive steps of one phase run together)
@@ -3954,7 +3955,7 @@ def oci_values(cid, pairs):
                 continue
             for h in candidates:
                 if same_host(display, h):
-                    out[h] = mon.host_values({k: data.get(k) for k in ("cpu", "mem", "load1", "io")})
+                    out[h] = mon.host_values({k: data.get(k) for k in ("cpu", "mem", "load1", "io", "net")})
     return out
 
 
@@ -4051,7 +4052,7 @@ def monitoring_source(cid):
     get_client(cid)
     cons = []
     for c in db().execute("SELECT * FROM connectors WHERE client_id=? AND revoked=0 ORDER BY created_at", (cid,)):
-        behind = [f for f in ("metrics", "oci", "logs") if f in NEEDS_VERSION and
+        behind = [f for f in ("metrics", "oci", "logs", "net") if f in NEEDS_VERSION and
                   is_newer(NEEDS_VERSION[f], c["version"] or "0")]
         cons.append({"id": c["id"], "name": c["name"], "version": c["version"], "version_ok": "metrics" not in behind,
                      "update_for": behind, "oci_sdk": bool(c["oci_sdk"]), "last_sample": mon.isoz(c["last_sample"]),
@@ -4064,7 +4065,7 @@ def monitoring_source(cid):
 
 
 def store_metrics(j, pairs):
-    """Samples from a finished metrics round: SSH values per host, OCI's cpu and memory where it has them."""
+    """Samples from a finished metrics round: SSH values per host, OCI's values where it has them."""
     cid = j["client_id"]
     t = j["finished_at"] or j["claimed_at"] or time.time()
     ssh, oci = {}, oci_values(cid, pairs)
@@ -4260,7 +4261,7 @@ def get_metrics(cid):
     host, metric = str(request.args.get("host") or ""), str(request.args.get("metric") or "")
     rng, mount = str(request.args.get("range") or "6h"), str(request.args.get("mount") or "")
     if metric not in mon.METRICS:
-        return jsonify(error="metric must be cpu, mem, load or disk."), 400
+        return jsonify(error="metric must be one of " + ", ".join(mon.METRICS) + "."), 400
     if rng not in mon.RANGES:
         return jsonify(error="range must be 1h, 6h, 24h, 7d or 30d."), 400
     if host not in {h for _, h, _ in env_of_hosts(cid)}:
@@ -4429,7 +4430,8 @@ def read_log(cid, env):
 
 
 # ---------------------------------------------------------------- monitoring: monthly usage report
-REPORT_COLUMNS = ["env", "host", "cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct", "uptime_pct"]
+REPORT_COLUMNS = ["env", "host", "cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct", "uptime_pct",
+                  "disk_read_bps_avg", "disk_write_bps_avg", "net_in_bps_avg", "net_out_bps_avg"]
 
 
 @app.get("/api/clients/<cid>/usage-report")
@@ -4458,7 +4460,8 @@ def usage_report(cid):
     for env, host, _ in env_of_hosts(cid):
         h = usage.get(host, {})
         w.writerow([env, host] + ["" if h.get(k) is None else h[k] for k in REPORT_COLUMNS[2:7]]
-                   + ["" if ups.get(env) is None else ups[env]])
+                   + ["" if ups.get(env) is None else ups[env]]
+                   + ["" if h.get(k) is None else h[k] for k in REPORT_COLUMNS[8:]])
     audit("usage_report_downloaded", cid, month=month)
     name = re.sub(r"[^A-Za-z0-9]+", "-", c["name"]).strip("-").lower() or cid
     return buf.getvalue(), 200, {"Content-Type": "text/csv; charset=utf-8",

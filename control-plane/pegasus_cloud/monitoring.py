@@ -19,7 +19,14 @@ ROLLUP_KEEP = {300: 7 * 86400, 3600: 90 * 86400, 86400: 400 * 86400}
 STEPS = (300, 3600, 86400)
 RANGES = {"1h": (3600, 60), "6h": (6 * 3600, 300), "24h": (86400, 300), "7d": (7 * 86400, 3600),
           "30d": (30 * 86400, 86400)}
-METRICS = {"cpu": "cpu", "mem": "mem", "load": "load", "disk": "disk"}      # what /metrics accepts
+# disk activity and network traffic, per second: (API object, key) -> stored metric
+IO_KEYS = ("read_bps", "write_bps", "read_iops", "write_iops")
+NET_KEYS = ("in_bps", "out_bps")
+RATE_METRICS = {**{("io", k): "io_" + k for k in IO_KEYS}, **{("net", k): "net_" + k for k in NET_KEYS}}
+METRICS = {"cpu": "cpu", "mem": "mem", "load": "load", "disk": "disk",          # what /metrics accepts -> stored
+           "disk_read_bps": "io_read_bps", "disk_write_bps": "io_write_bps",
+           "disk_read_iops": "io_read_iops", "disk_write_iops": "io_write_iops",
+           "net_in_bps": "net_in_bps", "net_out_bps": "net_out_bps"}
 PERCENT = {"cpu", "mem", "disk"}
 
 SCHEMA = """
@@ -90,16 +97,16 @@ def host_values(data):
     for d in data.get("disk") or []:
         if isinstance(d, dict) and isinstance(d.get("used_pct"), (int, float)) and d.get("mount"):
             out.append(("disk", str(d["mount"])[:200], float(d["used_pct"])))
-    io = data.get("io") or {}
-    for key in ("read_bps", "write_bps", "read_iops", "write_iops"):
-        if isinstance(io.get(key), (int, float)):
-            out.append(("io_" + key, "", float(io[key])))
+    for (group, key), metric in RATE_METRICS.items():
+        v = (data.get(group) or {}).get(key) if isinstance(data.get(group), dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+            out.append((metric, "", float(v)))
     return out
 
 
 def merge_sources(ssh, oci):
-    """{host: [(metric, mount, value, source)]}: OCI's cpu and memory win where OCI has them; everything else, and
-    disk always, comes from SSH."""
+    """{host: [(metric, mount, value, source)]}: OCI's values (cpu, memory, load, disk activity, network traffic) win
+    where OCI has them, metric by metric; everything else, and disk use always, comes from SSH."""
     out = {}
     for host, values in ssh.items():
         out[host] = [(m, mnt, v, "ssh") for m, mnt, v in values]
@@ -163,10 +170,12 @@ def cleanup(c, now=None):
 
 # ---------------------------------------------------------------- queries
 def latest(c, cid):
-    """{host: {"cpu": (value, t, source), "mem": ..., "load": ..., "disk": {mount: (value, t)}}}"""
+    """{host: {"cpu": (value, t, source), "mem": ..., "load": ..., "io_read_bps": ..., "net_in_bps": ...,
+    "disk": {mount: (value, t)}}}"""
     out = {}
+    names = ("cpu", "mem", "load", "disk") + tuple(RATE_METRICS.values())
     for r in c.execute("SELECT host, metric, mount, value, t, source FROM metric_latest WHERE client_id=? AND "
-                       "metric IN ('cpu','mem','load','disk')", (cid,)):
+                       f"metric IN ({','.join('?' * len(names))})", (cid, *names)):
         h = out.setdefault(r["host"], {"disk": {}})
         if r["metric"] == "disk":
             h["disk"][r["mount"]] = (r["value"], r["t"])
@@ -180,15 +189,23 @@ def usage_entry(env, host, lv, alarms_open=0):
     lv = lv or {"disk": {}}
     cpu, mem, load = lv.get("cpu"), lv.get("mem"), lv.get("load")
     times = [x[1] for x in (cpu, mem, load) if x]
-    newest = max(times + [t for _, t in lv["disk"].values()]) if times or lv["disk"] else None
+    rate_times = [lv[m][1] for m in RATE_METRICS.values() if lv.get(m)]
+    newest = max(times + rate_times + [t for _, t in lv["disk"].values()]) if times or rate_times or lv["disk"] else None
     # a mount that stopped being reported (unmounted, or PS_CFG_HOME moved) drops off after 15 minutes
     disk = [{"mount": m, "used_pct": r1(v)} for m, (v, t) in sorted(lv["disk"].items(), key=lambda x: (x[0] != "/u01", x[0]))
             if newest and newest - t <= 900]
     src = (cpu or mem or (None, None, None))[2]
+
+    def rates(group, keys):
+        # like disk mounts: a value that stopped coming (an older connector again) drops off after 15 minutes
+        vals = {k: lv.get(RATE_METRICS[(group, k)]) for k in keys}
+        vals = {k: r1(v[0]) if v and newest and newest - v[1] <= 900 else None for k, v in vals.items()}
+        return vals if any(v is not None for v in vals.values()) else None
     return {"env": env, "host": host, "source": src if src else ("ssh" if lv["disk"] else None),
             "sampled_at": isoz(max(times)) if times else (isoz(newest) if newest else None),
             "cpu": r1(cpu[0]) if cpu else None, "mem": r1(mem[0]) if mem else None,
-            "load1": round(load[0], 2) if load else None, "disk": disk, "alarms_open": alarms_open}
+            "load1": round(load[0], 2) if load else None, "disk": disk,
+            "io": rates("io", IO_KEYS), "net": rates("net", NET_KEYS), "alarms_open": alarms_open}
 
 
 def mounts(c, cid, host):
@@ -497,15 +514,23 @@ def month_bounds(month):
     return start.timestamp(), end.timestamp()
 
 
+REPORT_RATES = {"io_read_bps": "disk_read_bps_avg", "io_write_bps": "disk_write_bps_avg",
+                "net_in_bps": "net_in_bps_avg", "net_out_bps": "net_out_bps_avg"}
+
+
 def month_usage(c, cid, start, end):
-    """{host: {"cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct"}} from the daily rollups in [start, end)."""
+    """{host: {"cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct", "disk_read_bps_avg", "disk_write_bps_avg",
+    "net_in_bps_avg", "net_out_bps_avg"}} from the daily rollups in [start, end)."""
     out = {}
+    names = ("cpu", "mem", "disk") + tuple(REPORT_RATES)
     for r in c.execute("SELECT host, metric, SUM(avg * n) / SUM(n) a, MAX(max) m FROM metric_rollups WHERE client_id=? "
-                       "AND step=86400 AND t>=? AND t<? AND metric IN ('cpu','mem','disk') GROUP BY host, metric",
-                       (cid, start, end)):
+                       f"AND step=86400 AND t>=? AND t<? AND metric IN ({','.join('?' * len(names))}) "
+                       "GROUP BY host, metric", (cid, start, end, *names)):
         h = out.setdefault(r["host"], {})
         if r["metric"] == "disk":
             h["disk_max_pct"] = r1(r["m"])
+        elif r["metric"] in REPORT_RATES:
+            h[REPORT_RATES[r["metric"]]] = r1(r["a"])
         else:
             h[f"{r['metric']}_avg"], h[f"{r['metric']}_max"] = r1(r["a"]), r1(r["m"])
     return out

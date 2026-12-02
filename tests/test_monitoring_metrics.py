@@ -100,7 +100,10 @@ def test_metrics_op_is_read_only():
 # ---------------------------------------------------------------- the poll loop
 def test_round_collects_every_host_and_stays_out_of_recent_jobs(env, clean):
     env["fake"].metrics.update({"hrdevapp01": {"cpu": 41.2, "mem": 63.0, "load1": 1.2,
-                                               "disk": {"/u01": 72.5, "/": 40.1}}})
+                                               "disk": {"/u01": 72.5, "/": 40.1},
+                                               "io": {"read_bps": 1843200, "write_bps": 524288, "read_iops": 42,
+                                                      "write_iops": 17},
+                                               "net": {"in_bps": 262144, "out_bps": 1048576}}})
     try:
         j = metrics_round(env)
     finally:
@@ -111,7 +114,9 @@ def test_round_collects_every_host_and_stays_out_of_recent_jobs(env, clean):
     app1 = [h for h in hosts if h["host"] == "hrdevapp01"][0]
     assert app1 == {"env": "HRDEV", "host": "hrdevapp01", "source": "ssh", "sampled_at": app1["sampled_at"],
                     "cpu": 41.2, "mem": 63.0, "load1": 1.2,
-                    "disk": [{"mount": "/u01", "used_pct": 72.5}, {"mount": "/", "used_pct": 40.1}], "alarms_open": 0}
+                    "disk": [{"mount": "/u01", "used_pct": 72.5}, {"mount": "/", "used_pct": 40.1}],
+                    "io": {"read_bps": 1843200.0, "write_bps": 524288.0, "read_iops": 42.0, "write_iops": 17.0},
+                    "net": {"in_bps": 262144.0, "out_bps": 1048576.0}, "alarms_open": 0}
     assert app1["sampled_at"].endswith("Z")
     assert {h["env"] for h in hosts} == {"HRDEV", "HRPRD"}
     d = env["admin"].get(u(env, "/api/clients/{cid}")).json()

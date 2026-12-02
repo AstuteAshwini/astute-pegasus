@@ -11,9 +11,10 @@ What runs, all in this one process:
   * a stand-in for Jira and ServiceNow: tickets live in memory and are approved by "Dev Approver" 20 seconds after
     they're raised (so Request approval -> Apply can be tried end to end), and Test connection always succeeds
   * sample CVSS scores for the current CPU (the real ones come from Oracle's advisory page, which may be unreachable)
-  * monitoring: the simulated servers answer /proc and df with drifting numbers, so host metrics and charts fill in
-    every minute; a stand-in for the OCI Monitoring API (tests/fakes.py FakeOCIMonitoring, on a local port the
-    connector reaches through PEGASUS_OCI_ENDPOINT) serves metrics for hrprdapp01 and one FIRING alarm, and HRPRD's
+  * monitoring: the simulated servers answer /proc (stat, meminfo, diskstats, net/dev) and df with drifting numbers,
+    so host metrics, disk activity, network traffic and charts fill in every minute; a stand-in for the OCI Monitoring API (tests/fakes.py FakeOCIMonitoring, on a local port the
+    connector reaches through PEGASUS_OCI_ENDPOINT) serves metrics for hrprdapp01 (including disk activity and
+    NetworksBytesIn/Out) and one FIRING alarm, and HRPRD's
     compartment is set to a sample OCID, so HRPRD shows OCI as its source
 
 The first time, open the page and create the admin (setup password: dev-setup-password), then set up an
