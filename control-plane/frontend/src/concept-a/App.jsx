@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect } from "rea
 import { motion, AnimatePresence } from "motion/react";
 import {
   Radar, Server, ShieldCheck, Activity, KeyRound, CalendarClock, Blocks, Users, ScrollText,
-  Search, Bell, ChevronDown, LayoutGrid, Globe2, PanelRightOpen, Check, Cable, Settings2, UserCog, LogOut, KeyRound as KeyIcon, Sun, Moon, FlaskConical, Loader2,
+  Search, Bell, ChevronDown, LayoutGrid, Globe2, PanelRightOpen, Check, Cable, Settings2, UserCog, LogOut, KeyRound as KeyIcon, Sun, Moon, FlaskConical, Loader2, Menu, X,
 } from "lucide-react";
 import { AstuteLogo } from "../shared/Logo.jsx";
 import { cx, useHashRoute, useKey, useAgentTurns } from "../shared/ui.jsx";
@@ -60,6 +60,7 @@ export default function App() {
     setScope(L.me?.clientId || L.clients[0].id);
   }, [L.live, L.clients, L.me?.clientId, scope]);
   const [consoleAi, setConsoleAi] = useState(false);
+  const [mobileNav, setMobileNav] = useState(false);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || "day");
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   const agentState = useAgentTurns();
@@ -77,9 +78,9 @@ export default function App() {
       <div className="relative flex h-screen overflow-hidden bg-ink text-body">
         <AuroraDefs />
         <Atmosphere day={theme === "day"} />
-        <Rail page={current.id} go={go} />
+        <Rail page={current.id} go={go} mobileOpen={mobileNav} onCloseMobile={() => setMobileNav(false)} />
         <div className="relative flex min-w-0 flex-1 flex-col">
-          <TopBar title={current.label} />
+          <TopBar title={current.label} onOpenMenu={() => setMobileNav(true)} />
           <main className="relative flex-1 overflow-y-auto overflow-x-hidden [scrollbar-color:#FFFFFF26_transparent] day:[scrollbar-color:#003C5133_transparent]">
             <AnimatePresence mode="wait">
               <motion.div
@@ -88,7 +89,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 exit={{ opacity: 0, y: -6, filter: "blur(2px)" }}
                 transition={{ duration: 0.35, ease }}
-                className="mx-auto w-full max-w-[1400px] px-10 pb-24 pt-9"
+                className="mx-auto w-full max-w-[1400px] px-4 pb-24 pt-6 sm:px-10 sm:pt-9"
               >
                 {L.live && !current.live && <SampleBanner />}
                 {L.error && <div role="alert" className="mb-5 rounded-xl border border-orange/50 bg-orange/10 px-4 py-2.5 text-[12.5px] text-fg">{L.error}</div>}
@@ -154,69 +155,141 @@ function Atmosphere({ day }) {
   );
 }
 
-function Rail({ page, go }) {
+function Rail({ page, go, mobileOpen, onCloseMobile }) {
   const { live } = useLive();
+  const { theme } = useShell();
   return (
-    <nav aria-label="Modules" className="relative z-10 flex w-[76px] shrink-0 flex-col items-center border-r border-line bg-rail py-4">
-      <button onClick={() => go("home")} className="mb-6 grid size-11 place-items-center rounded-xl bg-navy ring-1 ring-fg/10 day:bg-white day:shadow-[0_4px_14px_-6px_#003C5159]" aria-label="Pegasus home">
-        <AstuteLogo variant={useShell().theme === "day" ? "color" : "white"} markOnly className="h-[22px] w-auto" />
-      </button>
-      <div className="flex flex-1 flex-col items-center gap-1">
-        {NAV.map((n, i) => {
-          const on = n.id === page;
-          return (
-            <div key={n.id} className="contents">
-              {(i === 6 || i === 9) && <div className="my-1 h-px w-7 bg-fg/10" />}
-              <Tooltip content={n.label} side="right">
-                <button
-                  onClick={() => go(n.id)}
-                  aria-label={n.label}
-                  aria-current={on ? "page" : undefined}
-                  className={cx("relative grid size-11 place-items-center rounded-xl transition-colors", on ? "text-white" : "text-muted/70 hover:bg-fg/[0.06] hover:text-fg day:text-muted/80")}
-                >
-                  {on && (
-                    <motion.span layoutId="rail-active" className="absolute inset-0 rounded-xl bg-[linear-gradient(135deg,#0B89A14d,#003C5199)] shadow-[inset_0_0_0_1px_#00C6FF40,0_0_24px_-6px_#00C6FF80] day:bg-[linear-gradient(135deg,#0B89A1,#003C51)] day:shadow-[0_10px_22px_-10px_#003C51]" transition={{ type: "spring", stiffness: 420, damping: 34 }} />
-                  )}
-                  {on && <motion.span layoutId="rail-bar" className="absolute -left-[17px] h-5 w-[3px] rounded-r bg-accent shadow-[0_0_12px_#00C6FF] day:bg-cyan" />}
-                  <n.icon className="relative size-[19px]" strokeWidth={1.8} />
-                  {n.badge && !live && (
-                    <span className={cx("absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-navy day:ring-white", n.tone === "orange" ? "bg-orange" : "bg-accent")} />
-                  )}
+    <>
+      <nav aria-label="Modules" className="relative z-10 hidden w-[76px] shrink-0 flex-col items-center border-r border-line bg-rail py-4 md:flex">
+        <button onClick={() => go("home")} className="mb-6 grid size-11 place-items-center rounded-xl bg-navy ring-1 ring-fg/10 day:bg-white day:shadow-[0_4px_14px_-6px_#003C5159]" aria-label="Pegasus home">
+          <AstuteLogo variant={theme === "day" ? "color" : "white"} markOnly className="h-[22px] w-auto" />
+        </button>
+        <div className="flex flex-1 flex-col items-center gap-1">
+          {NAV.map((n, i) => {
+            const on = n.id === page;
+            return (
+              <div key={n.id} className="contents">
+                {(i === 6 || i === 9) && <div className="my-1 h-px w-7 bg-fg/10" />}
+                <Tooltip content={n.label} side="right">
+                  <button
+                    onClick={() => go(n.id)}
+                    aria-label={n.label}
+                    aria-current={on ? "page" : undefined}
+                    className={cx("relative grid size-11 place-items-center rounded-xl transition-colors", on ? "text-white" : "text-muted/70 hover:bg-fg/[0.06] hover:text-fg day:text-muted/80")}
+                  >
+                    {on && (
+                      <motion.span layoutId="rail-active" className="absolute inset-0 rounded-xl bg-[linear-gradient(135deg,#0B89A14d,#003C5199)] shadow-[inset_0_0_0_1px_#00C6FF40,0_0_24px_-6px_#00C6FF80] day:bg-[linear-gradient(135deg,#0B89A1,#003C51)] day:shadow-[0_10px_22px_-10px_#003C51]" transition={{ type: "spring", stiffness: 420, damping: 34 }} />
+                    )}
+                    {on && <motion.span layoutId="rail-bar" className="absolute -left-[17px] h-5 w-[3px] rounded-r bg-accent shadow-[0_0_12px_#00C6FF] day:bg-cyan" />}
+                    <n.icon className="relative size-[19px]" strokeWidth={1.8} />
+                    {n.badge && !live && (
+                      <span className={cx("absolute right-1.5 top-1.5 size-2 rounded-full ring-2 ring-navy day:ring-white", n.tone === "orange" ? "bg-orange" : "bg-accent")} />
+                    )}
+                  </button>
+                </Tooltip>
+              </div>
+            );
+          })}
+        </div>
+        {!live && <Tooltip content="All design directions" side="right">
+          <a href="index.html" className="grid size-11 place-items-center rounded-xl text-muted/70 hover:bg-fg/[0.06] hover:text-fg" aria-label="All design directions">
+            <LayoutGrid className="size-[18px]" strokeWidth={1.8} />
+          </a>
+        </Tooltip>}
+        <AccountMenu />
+      </nav>
+
+      {/* Mobile slide-over navigation */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 md:hidden">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onCloseMobile} className="absolute inset-0 bg-ink/70 backdrop-blur-sm" />
+            <motion.nav aria-label="Mobile navigation" initial={{ x: "-100%" }} animate={{ x: 0 }} exit={{ x: "-100%" }} transition={{ duration: 0.22, ease }}
+              className="relative flex h-full w-64 flex-col border-r border-line bg-rail p-4 shadow-pop">
+              <div className="mb-4 flex items-center justify-between">
+                <button onClick={() => { go("home"); onCloseMobile(); }} className="flex items-center gap-2.5">
+                  <span className="grid size-9 place-items-center rounded-xl bg-navy ring-1 ring-fg/10 day:bg-white">
+                    <AstuteLogo variant={theme === "day" ? "color" : "white"} markOnly className="h-[18px] w-auto" />
+                  </span>
+                  <span className="font-display text-[16px] font-extrabold text-fg">Pegasus</span>
                 </button>
-              </Tooltip>
-            </div>
-          );
-        })}
-      </div>
-      {!live && <Tooltip content="All design directions" side="right">
-        <a href="index.html" className="grid size-11 place-items-center rounded-xl text-muted/70 hover:bg-fg/[0.06] hover:text-fg" aria-label="All design directions">
-          <LayoutGrid className="size-[18px]" strokeWidth={1.8} />
-        </a>
-      </Tooltip>}
-      <AccountMenu />
-    </nav>
+                <button onClick={onCloseMobile} aria-label="Close navigation menu" className="grid size-9 place-items-center rounded-lg text-muted hover:text-fg">
+                  <X className="size-4" />
+                </button>
+              </div>
+              <div className="flex-1 space-y-1 overflow-y-auto">
+                {NAV.map((n, i) => {
+                  const on = n.id === page;
+                  return (
+                    <div key={n.id}>
+                      {(i === 6 || i === 9) && <div className="my-2 h-px bg-fg/10" />}
+                      <button
+                        onClick={() => { go(n.id); onCloseMobile(); }}
+                        aria-current={on ? "page" : undefined}
+                        className={cx("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13.5px] font-medium transition-colors",
+                          on ? "bg-teal text-white" : "text-muted hover:bg-fg/[0.06] hover:text-fg")}
+                      >
+                        <n.icon className="size-4 shrink-0" />
+                        <span>{n.label}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="border-t border-fg/10 pt-3">
+                <AccountMenu />
+              </div>
+            </motion.nav>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 
-function TopBar({ title }) {
+function useClock(live) {
+  const read = () => {
+    const d = new Date();
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const abbr = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" })
+      .formatToParts(d)
+      .find((p) => p.type === "timeZoneName")?.value || "";
+    const label = Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
+    return { time, abbr, label };
+  };
+  const [now, setNow] = useState(read);
+  useEffect(() => {
+    if (!live) return;
+    setNow(read());
+    const id = setInterval(() => setNow(read()), 30_000);
+    return () => clearInterval(id);
+  }, [live]);
+  if (!live) return { time: NOW_LABEL.split("· ")[1], abbr: TZ.abbr, label: TZ.label };
+  return now;
+}
+
+function TopBar({ title, onOpenMenu }) {
   const { agentOpen, setAgentOpen, scope, setScope, openPalette, theme, setTheme, working } = useShell();
   const { clients, live } = useLive();
   const [scopeOpen, setScopeOpen] = useState(false);
   const sel = clients.find((c) => c.id === scope);
-  const conn = clients.map((c) => c.connector.status);
+  const clock = useClock(live);
   return (
-    <header className="@container relative z-20 flex h-16 shrink-0 items-center gap-4 border-b border-line bg-[#003C5133] px-6 backdrop-blur-xl day:bg-white day:backdrop-blur-none">
-      <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
-        <span className="font-display text-[17px] font-extrabold tracking-[-0.01em]">Pegasus</span>
-        <span className="text-fg/20">/</span>
-        <span className="text-[14px] text-muted">{title}</span>
+    <header className="@container relative z-20 flex h-16 shrink-0 items-center gap-2 border-b border-line bg-[#003C5133] px-3 backdrop-blur-xl sm:gap-4 sm:px-6 day:bg-white day:backdrop-blur-none">
+      <button onClick={onOpenMenu} aria-label="Open navigation menu" className="grid size-9 shrink-0 place-items-center rounded-lg border border-fg/10 bg-fg/[0.035] text-muted hover:text-fg md:hidden day:bg-white">
+        <Menu className="size-4" />
+      </button>
+      <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap">
+        <span className="hidden font-display text-[17px] font-extrabold tracking-[-0.01em] sm:inline">Pegasus</span>
+        <span className="hidden text-fg/20 sm:inline">/</span>
+        <span className="truncate text-[14px] text-muted">{title}</span>
       </div>
 
-      <div className="relative ml-1 shrink-0">
-        <button onClick={() => setScopeOpen((o) => !o)} className="flex h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-fg/10 bg-fg/[0.04] pl-1.5 pr-2.5 text-[13px] hover:bg-fg/[0.08]">
-          <span className="grid h-6 min-w-6 place-items-center rounded-md bg-navy px-1 font-mono text-[9.5px] font-semibold text-cyan ring-1 ring-fg/10">{sel ? sel.code : clients.length}</span>
-          {sel ? sel.name : "All clients"}
-          <ChevronDown className="size-3.5 text-muted" />
+      <div className="relative ml-1 min-w-0 shrink">
+        <button onClick={() => setScopeOpen((o) => !o)} className="flex h-9 max-w-[155px] items-center gap-2 whitespace-nowrap rounded-lg border border-fg/10 bg-fg/[0.04] pl-1.5 pr-2 text-[13px] hover:bg-fg/[0.08] sm:max-w-none sm:pr-2.5">
+          <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-md bg-navy px-1 font-mono text-[9.5px] font-semibold text-cyan ring-1 ring-fg/10">{sel ? sel.code : clients.length}</span>
+          <span className="truncate">{sel ? sel.name : "All clients"}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted" />
         </button>
         <AnimatePresence>
           {scopeOpen && (
@@ -239,18 +312,18 @@ function TopBar({ title }) {
         </AnimatePresence>
       </div>
 
-      <button onClick={openPalette} className="group mx-auto flex h-10 min-w-0 w-full max-w-[460px] items-center gap-3 whitespace-nowrap rounded-xl border border-fg/10 bg-fg/[0.035] px-3.5 text-left text-[13px] text-muted/70 transition hover:border-accent/30 hover:bg-fg/[0.06] hover:shadow-[0_0_0_4px_#00C6FF0f]">
-        <Search className="size-4 text-muted/80 group-hover:text-accent" />
-        <span className="hidden min-w-0 flex-1 truncate @4xl:block">{live ? "Jump to a screen or environment…" : "Ask Pegasus or jump to…"}</span><span className="flex-1 @4xl:hidden" />
-        <Kbd>⌘</Kbd><Kbd>K</Kbd>
+      <button onClick={openPalette} aria-label="Search or jump to" className="group ml-auto flex size-9 shrink-0 items-center justify-center rounded-xl border border-fg/10 bg-fg/[0.035] text-left text-[13px] text-muted/70 transition hover:border-accent/30 hover:bg-fg/[0.06] hover:shadow-[0_0_0_4px_#00C6FF0f] sm:mx-auto sm:h-10 sm:w-full sm:max-w-[460px] sm:justify-start sm:gap-3 sm:px-3.5">
+        <Search className="size-4 shrink-0 text-muted/80 group-hover:text-accent" />
+        <span className="hidden min-w-0 flex-1 truncate @4xl:block">{live ? "Jump to a screen or environment…" : "Ask Pegasus or jump to…"}</span><span className="hidden flex-1 sm:block @4xl:hidden" />
+        <span className="hidden items-center gap-1 sm:inline-flex"><Kbd>⌘</Kbd><Kbd>K</Kbd></span>
       </button>
 
       <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-        <Tooltip content={<span>Times are shown in <b>{TZ.label}</b>, the Pegasus server default. Each client's own zone is shown where it differs.</span>} side="bottom">
-          <span className="flex h-9 items-center gap-2 px-2 text-[12.5px]">
+        <Tooltip content={<span>Times are shown in <b>{clock.label}</b>{live ? "." : ", the Pegasus server default. Each client's own zone is shown where it differs."}</span>} side="bottom">
+          <span className="hidden h-9 items-center gap-2 px-2 text-[12.5px] sm:flex">
             <Globe2 className="size-3.5 text-accent" />
-            <span className="tabular text-fg">{NOW_LABEL.split("· ")[1]}</span>
-            <span className="font-mono text-[11px] text-muted/80">{TZ.abbr}</span>
+            <span className="tabular text-fg">{clock.time}</span>
+            <span className="font-mono text-[11px] text-muted/80">{clock.abbr}</span>
           </span>
         </Tooltip>
         <Tooltip content={theme === "day" ? "Switch to the night theme" : "Switch to the day theme"} side="bottom">

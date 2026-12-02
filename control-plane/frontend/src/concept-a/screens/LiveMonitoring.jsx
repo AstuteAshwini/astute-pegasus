@@ -163,7 +163,7 @@ function ClientMonitoring({ client }) {
           <div className="flex flex-wrap items-center gap-2">
             <Segmented layoutId="mon-range" ariaLabel="Metric time range" value={range} onChange={setRange} options={RANGES} />
             <input type="month" aria-label="Usage report month" value={reportMonth} onChange={(e) => setReportMonth(e.target.value)}
-              className={cx(inputCls, "h-9 w-auto text-[12.5px]")} />
+              className={cx(inputCls, "h-9 !w-[175px] shrink-0 text-[12.5px]")} />
             <Button icon={Download} onClick={downloadReport}>Usage CSV</Button>
             <Button icon={RefreshCw} onClick={() => run(async () => checkAll(cid), "Checking every domain now. States update as the connector reports back.")}>Check domains now</Button>
           </div>
