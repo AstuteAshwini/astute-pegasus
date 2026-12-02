@@ -234,9 +234,14 @@ class FakeServers:
 
 class FakeOCIMonitoring:
     """A stand-in for the OCI Monitoring API (telemetry.<region>.oraclecloud.com) on localhost: SummarizeMetricsData
-    for namespace oci_computeagent and ListAlarmsStatus. Point a connector at it with PEGASUS_OCI_ENDPOINT."""
+    for namespace oci_computeagent and ListAlarmsStatus. Point a connector at it with PEGASUS_OCI_ENDPOINT.
 
-    def __init__(self, hosts=(), alarms=None):
+    It also answers the Core Services calls volume backups need (/20160918: instances, boot volume and volume
+    attachments, boot volumes and volumes, and create / get / list / delete of boot volume and volume backups). Each
+    host is a RUNNING instance with a boot volume and `block_volumes` block volumes. A new backup is REQUEST_RECEIVED,
+    CREATING from the first read on, and AVAILABLE `available_after` seconds after it was made."""
+
+    def __init__(self, hosts=(), alarms=None, block_volumes=1, available_after=20.0):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         self.hosts = list(hosts)          # instance display names it reports metrics for
@@ -245,6 +250,11 @@ class FakeOCIMonitoring:
         self.deny = False                 # answer 404 NotAuthorizedOrNotFound, as OCI does without a policy
         self.throttle = 0                 # answer 429 this many times first
         self.requests = []
+        self.block_volumes = block_volumes
+        self.available_after = available_after
+        self.deny_backups = False         # 404 NotAuthorizedOrNotFound on backup calls: only the read-only policy
+        self.backups = {}                 # backup OCID -> backup as OCI shows it
+        self.n = 0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -253,7 +263,7 @@ class FakeOCIMonitoring:
 
             def reply(self, code, body, headers=None):
                 import json
-                data = json.dumps(body).encode()
+                data = json.dumps(body).encode() if code != 204 else b""
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -275,12 +285,24 @@ class FakeOCIMonitoring:
                     return None
                 return q
 
+            def core(self, q, body=None):
+                from urllib.parse import urlparse
+                code, out, headers = fake.core(self.command, urlparse(self.path).path[len("/20160918"):], q, body)
+                self.reply(code, out, headers)
+
+            def do_DELETE(self):
+                q = self.gate()
+                if q is not None:
+                    self.core(q)
+
             def do_POST(self):
                 import json
                 q = self.gate()
                 if q is None:
                     return
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if self.path.startswith("/20160918/"):
+                    return self.core(q, body)
                 if not self.path.startswith("/20180401/metrics/actions/summarizeMetricsData") or \
                         body.get("namespace") != "oci_computeagent":
                     return self.reply(404, {"code": "NotFound", "message": "no such API"})
@@ -291,6 +313,8 @@ class FakeOCIMonitoring:
                 q = self.gate()
                 if q is None:
                     return
+                if self.path.startswith("/20160918/"):
+                    return self.core(q)
                 if not self.path.startswith("/20180401/alarms/status"):
                     return self.reply(404, {"code": "NotFound", "message": "no such API"})
                 self.reply(200, [dict(a, status="FIRING") for a in fake.alarms])
@@ -314,6 +338,97 @@ class FakeOCIMonitoring:
                 "dimensions": {"resourceDisplayName": host, "resourceId": f"ocid1.instance.oc1.phx.{seed:x}"},
                 "aggregatedDatapoints": [{"timestamp": stamp(t - 120), "value": v * 0.9},
                                          {"timestamp": stamp(t - 60), "value": v}]}
+
+    # ---- Core Services (Compute and Block Volume)
+    def instance(self, host, compartment):
+        seed = int(hashlib.sha256(host.encode()).hexdigest()[:8], 16)
+        return {"id": f"ocid1.instance.oc1.phx.{seed:x}", "displayName": host, "compartmentId": compartment,
+                "availabilityDomain": "Uocm:PHX-AD-1", "lifecycleState": "RUNNING", "seed": seed}
+
+    def volumes_of(self, host, compartment):
+        i = self.instance(host, compartment)
+        boot = {"id": f"ocid1.bootvolume.oc1.phx.{i['seed']:x}", "displayName": f"{host} (Boot Volume)",
+                "compartmentId": compartment, "sizeInGBs": 50, "instance": i["id"]}
+        blocks = [{"id": f"ocid1.volume.oc1.phx.{i['seed']:x}{k}", "displayName": f"{host}-u01" + (f"-{k}" if k else ""),
+                   "compartmentId": compartment, "sizeInGBs": 200, "instance": i["id"]}
+                  for k in range(self.block_volumes)]
+        return boot, blocks
+
+    def core(self, method, path, q, body):
+        one = lambda k: (q.get(k) or [None])[0]                 # noqa: E731
+        comp = one("compartmentId") or "ocid1.compartment.oc1..aaaaaaaadevstack"
+        hosts = self.hosts
+        state = lambda b: self.state(b)                         # noqa: E731
+        backup_path = re.match(r"^/(bootVolumeBackups|volumeBackups)(?:/([^/]+))?$", path)
+        if backup_path and self.deny_backups:
+            return 404, {"code": "NotAuthorizedOrNotFound", "message": "Authorization failed or requested resource "
+                                                                      "not found."}, {}
+        if path == "/instances" and method == "GET":
+            return 200, [{k: v for k, v in self.instance(h, comp).items() if k != "seed"} for h in hosts], {}
+        if path == "/bootVolumeAttachments" and method == "GET":
+            assert one("availabilityDomain"), "ListBootVolumeAttachments needs availabilityDomain"
+            out = []
+            for h in hosts:
+                boot, _ = self.volumes_of(h, comp)
+                if boot["instance"] == one("instanceId"):
+                    out.append({"id": "ocid1.bootvolumeattachment." + boot["id"][-8:], "bootVolumeId": boot["id"],
+                                "instanceId": boot["instance"], "lifecycleState": "ATTACHED"})
+            return 200, out, {}
+        if path == "/volumeAttachments" and method == "GET":
+            out = []
+            for h in hosts:
+                _, blocks = self.volumes_of(h, comp)
+                out += [{"id": "ocid1.volumeattachment." + v["id"][-8:], "volumeId": v["id"], "instanceId": v["instance"],
+                         "lifecycleState": "ATTACHED", "attachmentType": "iscsi"} for v in blocks
+                        if v["instance"] == one("instanceId")]
+            return 200, out, {}
+        m = re.match(r"^/(bootVolumes|volumes)/([^/]+)$", path)
+        if m and method == "GET":
+            for h in hosts:
+                boot, blocks = self.volumes_of(h, comp)
+                for v in [boot] + blocks:
+                    if v["id"] == m.group(2):
+                        return 200, {k: x for k, x in v.items() if k != "instance"}, {}
+            return 404, {"code": "NotAuthorizedOrNotFound", "message": "not found"}, {}
+        if backup_path:
+            kind, bid = backup_path.groups()
+            vol_key = "bootVolumeId" if kind == "bootVolumeBackups" else "volumeId"
+            if method == "POST":
+                assert body.get("type") == "FULL" and body.get(vol_key), body
+                self.n += 1
+                prefix = "bootvolumebackup" if kind == "bootVolumeBackups" else "volumebackup"
+                b = {"id": f"ocid1.{prefix}.oc1.phx.aaaa{self.n:04d}", "displayName": body.get("displayName"),
+                     vol_key: body[vol_key], "compartmentId": comp, "type": "FULL",
+                     "freeformTags": body.get("freeformTags") or {}, "lifecycleState": "REQUEST_RECEIVED",
+                     "timeCreated": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "made": time.time(),
+                     "sizeInGBs": 50 if kind == "bootVolumeBackups" else 200}
+                self.backups[b["id"]] = b
+                return 200, self.public(b), {}
+            if method == "GET" and bid:
+                b = self.backups.get(bid)
+                if not b:
+                    return 404, {"code": "NotAuthorizedOrNotFound", "message": "not found"}, {}
+                state(b)
+                return 200, self.public(b), {}
+            if method == "GET":
+                out = [self.public(state(b)) for b in self.backups.values() if vol_key in b and
+                       (not one(vol_key) or b[vol_key] == one(vol_key))]
+                return 200, out, {}
+            if method == "DELETE" and bid in self.backups:
+                self.backups[bid]["lifecycleState"] = "TERMINATED"
+                return 204, {}, {}
+        return 404, {"code": "NotFound", "message": f"no such API {method} {path}"}, {}
+
+    def state(self, b):
+        if b["lifecycleState"] == "REQUEST_RECEIVED":
+            b["lifecycleState"] = "CREATING"
+        elif b["lifecycleState"] == "CREATING" and time.time() - b["made"] >= self.available_after:
+            b["lifecycleState"] = "AVAILABLE"
+        return b
+
+    @staticmethod
+    def public(b):
+        return {k: v for k, v in b.items() if k != "made"}
 
     def close(self):
         self.server.shutdown()

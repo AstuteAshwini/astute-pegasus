@@ -16,6 +16,10 @@ What runs, all in this one process:
     connector reaches through PEGASUS_OCI_ENDPOINT) serves metrics for hrprdapp01 (including disk activity and
     NetworksBytesIn/Out) and one FIRING alarm, and HRPRD's
     compartment is set to a sample OCID, so HRPRD shows OCI as its source
+  * the same stand-in serves the OCI Core API for volume backups: hrprdapp01 has a boot volume and one block volume;
+    backups are CREATING at once and AVAILABLE about 20 seconds later (HRPRD, Backups)
+  * a stand-in Jira (project OPS, approval off) is connected for the demo client, so alarm tickets can be tried:
+    Settings -> Alarm rules -> tickets on; each ticket and comment is printed here
 
 The first time, open the page and create the admin (setup password: dev-setup-password), then set up an
 authenticator app as usual. To try change approval: Integrations -> Jira -> any https URL, project key, email and

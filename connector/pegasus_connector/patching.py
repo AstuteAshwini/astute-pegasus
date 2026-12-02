@@ -32,7 +32,7 @@ from pathlib import Path
 
 import paramiko
 
-from . import certs, discovery, monitoring, oracle
+from . import backups, certs, discovery, monitoring, oracle
 from .operations import SAFE_ABS_PATH, SAFE_NAME, OperationError, check_target
 
 SAFE_FILE = re.compile(r"^[A-Za-z0-9_.+\-]{1,200}$")
@@ -45,7 +45,7 @@ PROTECTED_DIRS = {"/", "/u01", "/u01/app", "/u01/app/oracle", "/u01/app/oracle/p
                   "/usr", "/var", "/opt", "/tmp", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys"}
 HANDLED = ("catalog", "patch.download", "patch.stage", "patch.apply", "host.idle", "space.check",
            "access.check", "access.add", "access.remove", "discover", "hostkey.trust",
-           "os.check", "os.download", "os.update", "host.reboot", "tls.check") + monitoring.HANDLED
+           "os.check", "os.download", "os.update", "host.reboot", "tls.check") + monitoring.HANDLED + backups.HANDLED
 
 
 def q(v):
@@ -105,6 +105,8 @@ def validate(op, step, ssh_user):
         return certs.validate(step)
     if op in monitoring.HANDLED:
         return monitoring.validate(op, step, ssh_user)
+    if op in backups.HANDLED:
+        return backups.validate(op, step, ssh_user)
     if op == "patch.download":
         keys = [patch_key(k) for k in step.get("keys") or []]
         if not keys or len(keys) > 20:
@@ -209,6 +211,8 @@ def run(op, c, ctx, out):
         return certs.run(c, out)
     if op in monitoring.HANDLED:
         return monitoring.run(op, c, ctx, out)
+    if op in backups.HANDLED:
+        return backups.run(op, c, ctx, out)
     if op == "patch.download":
         return download(c, ctx, out)
     if op == "patch.stage":

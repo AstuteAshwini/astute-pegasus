@@ -90,6 +90,56 @@ Pegasus raises its own alarms from the thresholds in **Settings, Alarm rules** (
 source. OCI alarms that are FIRING in a configured compartment also appear in Pegasus's alarm list, marked OCI, and
 clear when OCI stops firing them. Acknowledging one in Pegasus doesn't change it in OCI.
 
+## Volume backups (optional)
+
+Pegasus can also take **full backups of the boot volume and attached block volumes** of your OCI PeopleSoft servers,
+on a button (Pegasus, the environment's Backups panel) and, if you switch it on, automatically as the first step of
+every OS or middleware patch window. This is off by default and is the only Pegasus feature that changes anything in
+OCI, so it needs its own policy on top of the read-only one above. Without it, backups fail with
+"Not authorised to back up volumes" and nothing else is affected.
+
+What the connector does, and nothing more:
+
+* Finds each server's instance in the environment's compartment (by display name, as for metrics), its boot volume
+  attachment and (unless switched off) its block volume attachments.
+* Creates a **FULL** boot volume backup / volume backup of each, named `pegasus-<server>-boot-<time>` or
+  `pegasus-<server>-vol-<time>`, with the freeform tags `pegasus=true` and `pegasus-job=<Pegasus job id>`, and waits
+  until OCI reports it `CREATING` (the point-in-time copy exists; the upload then finishes in the background). A
+  patch window only starts once every backup has reached that point, and stops if one fails.
+* Deletes **only its own** backups (tag `pegasus=true`) of the volumes it has just backed up once they are older
+  than the number of days you choose (1 to 90, default 14).
+* Never restores, changes, detaches or deletes a volume. Restores are done by you in the OCI Console from the
+  backup Pegasus lists.
+
+Add these statements to the policy (same dynamic group, same compartments as above):
+
+```
+Allow dynamic-group pegasus-connector to use volumes in compartment <compartment name>
+Allow dynamic-group pegasus-connector to manage boot-volume-backups in compartment <compartment name>
+Allow dynamic-group pegasus-connector to manage volume-backups in compartment <compartment name>
+Allow dynamic-group pegasus-connector to inspect volume-attachments in compartment <compartment name>
+```
+
+`read instances` from step 3 is still needed (finding the instances and their boot volume attachments). Why each one:
+
+| Statement | Needed for |
+|---|---|
+| `use volumes` | `CreateBootVolumeBackup` and `CreateVolumeBackup` need `use` on the source volume (`GetBootVolume`, `GetVolume` need `inspect`). `use` can't create, delete or move volumes. |
+| `manage boot-volume-backups` | create, read, list and delete boot volume backups (`BOOT_VOLUME_BACKUP_CREATE`, `..._DELETE`) |
+| `manage volume-backups` | the same for block volume backups (`VOLUME_BACKUP_CREATE`, `..._DELETE`) |
+| `inspect volume-attachments` | `ListVolumeAttachments`, to find the block volumes attached to each server |
+
+If the backups are kept in a different compartment from the volumes, grant the two `manage ...-backups` lines in
+that compartment as well. If you never want Pegasus to delete a backup, add
+`where request.permission != 'BOOT_VOLUME_BACKUP_DELETE'` (and `'VOLUME_BACKUP_DELETE'` on the volume-backups line);
+backups are then still taken, and Pegasus notes in the job that it couldn't delete the old ones. Leave out
+`inspect volume-attachments` (and switch off "include block volumes" in Pegasus) to back up boot volumes only.
+
+The connector must be version 0.14.0 or newer, with the OCI SDK installed (`install.sh --oci`), and a connector
+whose local policy is `read_only` or `paused` refuses backups. Every backup run, settings change and deletion is in
+Pegasus's activity log and in the job's console. Backups are billed by OCI as Block Volume backup storage.
+
 ## Removing it
 
-Clear the compartment in Pegasus (Settings), then delete the policy and the dynamic group in OCI.
+Clear the compartment in Pegasus (Settings), then delete the policy and the dynamic group in OCI. Backups Pegasus
+made stay in OCI until you delete them (filter by the tag `pegasus=true`).

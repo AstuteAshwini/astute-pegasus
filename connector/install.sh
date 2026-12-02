@@ -3,7 +3,8 @@
 #
 #   ./install.sh            requests, paramiko, cryptography (everything the connector needs)
 #   ./install.sh --oci      also the OCI Python SDK, for OCI Monitoring metrics and alarms, and print the dynamic
-#                           group and the read-only IAM policy to create in the OCI Console
+#                           group and the read-only IAM policy to create in the OCI Console (plus the optional
+#                           policy for volume backups)
 #
 # Options:
 #   --venv DIR              where to create the virtual environment (default: ./venv next to this script)
@@ -24,7 +25,7 @@ while [ $# -gt 0 ]; do
     --venv) VENV="$2"; shift ;;
     --compartment) COMPARTMENT="$2"; shift ;;
     --group) GROUP="$2"; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -64,5 +65,15 @@ Create these in the OCI Console (Identity & Security), then set each environment
    Allow dynamic-group $GROUP to read instances in compartment $COMPARTMENT
 
 Nothing here lets Pegasus change anything in OCI. Full guide: docs/monitoring/CUSTOMER_OCI_SETUP.md
+
+3. Optional, only if you want Pegasus to back up the servers' boot and block volumes (off by default; it creates
+   FULL backups tagged pegasus=true and deletes only those once they're past the retention you choose):
+
+   Allow dynamic-group $GROUP to use volumes in compartment $COMPARTMENT
+   Allow dynamic-group $GROUP to manage boot-volume-backups in compartment $COMPARTMENT
+   Allow dynamic-group $GROUP to manage volume-backups in compartment $COMPARTMENT
+   Allow dynamic-group $GROUP to inspect volume-attachments in compartment $COMPARTMENT
+
+   See "Volume backups (optional)" in the guide.
 EOF
 fi
