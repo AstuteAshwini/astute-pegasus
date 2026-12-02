@@ -198,11 +198,13 @@ export function MetricChart({
         ))}
 
         {/* Fixed-size threshold tags */}
-        {activeThresholds.map((t) => {
+        {activeThresholds.map((t, idx) => {
           const below = t.value >= 92;
+          const alignRight = activeThresholds.length > 1 && idx % 2 === 1;
           return (
             <span key={t.value}
-              className={cx("pointer-events-none absolute left-10 z-[1] rounded px-1.5 py-0.5 font-mono text-[11px] leading-tight",
+              className={cx("pointer-events-none absolute z-[1] rounded px-1.5 py-0.5 font-mono text-[11px] leading-tight",
+                alignRight ? "right-2" : "left-10",
                 !below && "-translate-y-full",
                 t.tone === "apricot" ? "bg-navy/80 text-warn day:bg-peach day:text-navy" : "bg-navy/80 text-orange day:bg-peach day:text-navy")}
               style={{ top: `${100 - t.value}%`, marginTop: below ? 2 : -2 }}>
@@ -605,7 +607,7 @@ export function HostMetricsGrid({ cid, hostObj, range = "6h", columns = 2, every
         <Panel>
           <PanelHead icon={Cpu}
             title={<span>Memory <span className="ml-1 font-mono text-[13px] font-normal text-muted">{host}</span></span>}
-            action={hostObj?.mem != null && <Pill tone={hostObj.mem >= 90 ? "orange" : "teal"}>{hostObj.mem.toFixed(1)}%</Pill>} />
+            action={<div className="flex h-8 items-center">{hostObj?.mem != null && <Pill tone={hostObj.mem >= 90 ? "orange" : "teal"}>{hostObj.mem.toFixed(1)}%</Pill>}</div>} />
           <MetricChart
             points={memQ.data?.points || []}
             stepSeconds={memQ.data?.step_seconds || 300}
@@ -622,10 +624,10 @@ export function HostMetricsGrid({ cid, hostObj, range = "6h", columns = 2, every
             title={<span>Disk usage <span className="ml-1 font-mono text-[13px] font-normal text-muted">{host}</span></span>}
             meta={availableMounts.length === 1 ? activeMount : undefined}
             action={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex h-8 flex-nowrap items-center gap-2">
                 {availableMounts.length > 1 && (
                   <select aria-label="Disk mount" value={activeMount} onChange={(e) => setMount(e.target.value)}
-                    className={cx(inputCls, "h-8 w-auto min-w-[90px] font-mono text-[12px]")}>
+                    className={cx(inputCls, "!h-8 !w-[92px] shrink-0 px-2 font-mono text-[12px]")}>
                     {availableMounts.map((m) => <option key={m} value={m} className="bg-raised">{m}</option>)}
                   </select>
                 )}
