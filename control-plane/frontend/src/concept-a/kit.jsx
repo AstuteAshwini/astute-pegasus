@@ -30,11 +30,11 @@ export function Panel({ className = "", children, as: As = "section", glow = fal
 
 export function PanelHead({ icon: Icon, title, meta, action, className = "" }) {
   return (
-    <div className={cx("flex items-center gap-3 px-6 pt-5 pb-3.5", className)}>
+    <div className={cx("flex flex-wrap items-center gap-x-3 gap-y-2 px-5 pt-5 pb-3.5 sm:px-6", className)}>
       {Icon && <Icon className="size-4 text-accent" strokeWidth={2} />}
       <h2 className="whitespace-nowrap font-display text-[15px] font-bold tracking-[-0.01em] text-fg">{dots(title)}</h2>
       {meta && <span className="min-w-0 truncate text-[12px] text-muted/70">{meta}</span>}
-      {action && <div className="ml-auto flex items-center gap-2">{action}</div>}
+      {action && <div className="ml-auto flex flex-wrap items-center gap-2">{action}</div>}
     </div>
   );
 }
@@ -277,13 +277,13 @@ export const inputCls = "h-10 w-full rounded-lg border border-fg/10 bg-fg/[0.04]
 
 export function PageHeader({ eyebrow, title, sub, actions }) {
   return (
-    <div className="mb-8 flex items-start gap-6">
-      <div className="min-w-0 flex-1">
-        {eyebrow && <div className="mb-2 flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.16em] text-accent/80 day:text-teal">{eyebrow}</div>}
-        <h1 className="font-display text-[34px] font-extrabold leading-[40px] tracking-[-0.02em] text-fg">{dots(title)}</h1>
+    <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-start sm:gap-6">
+      <div className="min-w-0 w-full sm:flex-1">
+        {eyebrow && <div className="mb-2 flex flex-wrap items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.16em] text-accent/80 day:text-teal">{eyebrow}</div>}
+        <h1 className="font-display text-[28px] font-extrabold leading-[34px] tracking-[-0.02em] text-fg sm:text-[34px] sm:leading-[40px]">{dots(title)}</h1>
         {sub && <p className="mt-1.5 max-w-3xl text-[14px] leading-[22px] text-muted/80">{sub}</p>}
       </div>
-      {actions && <div className="mt-6 flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
+      {actions && <div className="flex w-full flex-wrap items-center gap-2 sm:mt-6 sm:w-auto sm:shrink-0 sm:justify-end">{actions}</div>}
     </div>
   );
 }

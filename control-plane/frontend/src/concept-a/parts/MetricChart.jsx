@@ -170,8 +170,8 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
 
         {/* Fixed-size HTML Y-axis labels */}
         {ticks.map((v) => (
-          <span key={v} className="pointer-events-none absolute left-1 -translate-y-full font-mono text-[11px] leading-none text-muted/60"
-            style={{ top: `${100 - (v / maxVal) * 100}%`, paddingBottom: 2 }}>
+          <span key={v} className="pointer-events-none absolute left-1 z-[1] -translate-y-full rounded bg-surface px-1 py-0.5 font-mono text-[11px] leading-none text-muted/75"
+            style={{ top: `${100 - (v / maxVal) * 100}%`, marginTop: -1 }}>
             {v}{unit}
           </span>
         ))}
@@ -376,8 +376,8 @@ export function DualSeriesChart({ series = [], stepSeconds = 300, range = "6h", 
 
           {/* Fixed-size HTML Y-axis labels */}
           {ticks.map((v, ti) => (
-            <span key={ti} className="pointer-events-none absolute left-1 -translate-y-full font-mono text-[11px] leading-none text-muted/60"
-              style={{ top: `${yPct(v)}%`, paddingBottom: 2 }}>
+            <span key={ti} className="pointer-events-none absolute left-1 z-[1] -translate-y-full rounded bg-surface px-1 py-0.5 font-mono text-[11px] leading-none text-muted/75"
+              style={{ top: `${yPct(v)}%`, marginTop: -1 }}>
               {formatValue(v)}
             </span>
           ))}
@@ -494,8 +494,8 @@ export function MultiHostChart({ seriesList = [], stepSeconds = 300, range = "6h
         </svg>
 
         {[0, 25, 50, 75].map((v) => (
-          <span key={v} className="pointer-events-none absolute left-1 -translate-y-full font-mono text-[11px] leading-none text-muted/60"
-            style={{ top: `${yPct(v)}%`, paddingBottom: 2 }}>
+          <span key={v} className="pointer-events-none absolute left-1 z-[1] -translate-y-full rounded bg-well px-1 py-0.5 font-mono text-[11px] leading-none text-muted/75 day:bg-white"
+            style={{ top: `${yPct(v)}%`, marginTop: -1 }}>
             {v}%
           </span>
         ))}
