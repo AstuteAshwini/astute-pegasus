@@ -63,7 +63,7 @@ function LiveConsole({ job, onClose }) {
           {steps.map((s, i) => (
             <div key={i} className="flex items-center gap-2 text-[12px]">
               {s.done ? (s.exit_code === 0 ? <Check className="size-3.5 text-accent" /> : <X className="size-3.5 text-orange" />) : <Clock3 className="size-3.5 text-muted/60" />}
-              <span className="text-fg">{s.label}</span>{s.host && <span className="font-mono text-muted/70">{s.host}</span>}
+              <span className="text-fg">{s.label || (s.op === "volumes.backup" ? "Back up boot and block volumes" : s.op)}</span>{s.host && <span className="font-mono text-muted/70">{s.host}</span>}
               {s.state && <span className="ml-auto text-muted">{s.state}</span>}
             </div>
           ))}

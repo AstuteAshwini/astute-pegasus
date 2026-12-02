@@ -19,11 +19,11 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 ## Phase checklist
 
 - [ ] P1. Google sign-in lands in the new app (contract: P1)
-  - [x] backend (00f5a4b) · [ ] frontend
+  - [x] backend (00f5a4b) · [x] frontend (bc6ba57)
 - [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)
-  - [x] backend (189016d) · [ ] frontend
+  - [x] backend (189016d) · [x] frontend (bc6ba57)
 - [ ] P3. OCI boot and block volume backups, button and before patching (contract: P3)
-  - [x] backend (5d33a67) · [ ] frontend
+  - [x] backend (5d33a67) · [x] frontend (bc6ba57)
 
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
   - [x] backend (16e5d9f, merged) · [x] frontend (2f04173)
@@ -148,6 +148,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- P1–P3 landed (`bc6ba57`): `SignIn.jsx` handles `sso_error`, `password_signin: "admins"`, and Google "G" SVG button (added 4-colour `GOOGLE_G` exception for `SignIn.jsx` in `brand-lint.mjs`); `LiveSettings.jsx` & `LiveMonitoring.jsx` add per-env alarm overrides, automatic alarm ticket settings, ticket links/`ticket_error`, and `Create ticket`; `EnvDrawer.jsx`, `LivePatching.jsx`, & `JobConsole.jsx` add the OCI volume Backups tab and `volumes.backup` patch step.
 - Disk usage polish (`ce2d336`): `MetricChart.jsx` (`HostMetricsGrid`) keeps the Disk mount `<select>` (`!w-[92px]`) and used-% pill on a single `h-8` row matching Memory's header height, and alternates multi-threshold labels left/right (`warn 85%` on left, `crit 95%` on right) so they never overlap.
 - All-at-once monitoring layout (`a480344`): `LiveMonitoring.jsx` and `EnvDrawer.jsx` (`LiveMonitoringTab`) now render all five host metric panels simultaneously (CPU usage 280px desktop, Memory, Disk usage with mount dropdown & 85%/95% lines, Disk activity with Throughput/IOPS toggle, and Network traffic) via `HostMetricsGrid` (`useGet` per metric in parallel), with a Server dropdown + range selector synced to `#/monitoring?host=...&range=...`.
 - Layout fixes (`722080f`): `kit.jsx` `PageHeader` stacks title and wrapping controls below `sm` (fixing `LiveMonitoring.jsx` and all Live screens at 390px) and `PanelHead` wraps cleanly; `MetricChart.jsx` adds card-matching backgrounds (`bg-surface` / `bg-well`) to Y-axis labels so data lines never cross them.
