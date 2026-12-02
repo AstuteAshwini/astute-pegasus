@@ -1,8 +1,22 @@
 // Live time-series chart for host metrics (GET /api/clients/<cid>/metrics).
 // Brand colours only (enforced by brand-lint.mjs). Gaps are left out, never zero-filled.
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { cx } from "../../shared/ui.jsx";
+import { get } from "../../api/client.js";
 import { useShell } from "../App.jsx";
+
+export function fmtBps(v) {
+  if (v == null || Number.isNaN(v)) return "–";
+  if (v < 1024) return `${Math.round(v)} B/s`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB/s`;
+  if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB/s`;
+  return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB/s`;
+}
+
+export function fmtIops(v) {
+  if (v == null || Number.isNaN(v)) return "–";
+  return `${Math.round(v)} IOPS`;
+}
 
 function fmtAxisTime(iso, range) {
   if (!iso) return "";
@@ -154,6 +168,188 @@ export function MetricChart({ points = [], stepSeconds = 300, range = "6h", unit
       </div>
       <div className="mt-1 flex justify-between font-mono text-[10.5px] text-muted/70">
         {axisTimes.map((t, i) => <span key={i}>{t}</span>)}
+      </div>
+    </div>
+  );
+}
+
+// Fetch disk activity (bps or iops) and network traffic (bps) for a single host.
+export function useHostTraffic(cid, host, range, ioUnit = "bps") {
+  const [io, setIo] = useState({ read: [], write: [], step: 300, loading: false });
+  const [net, setNet] = useState({ inPts: [], outPts: [], step: 300, loading: false });
+
+  useEffect(() => {
+    if (!cid || !host) {
+      setIo({ read: [], write: [], step: 300, loading: false });
+      return;
+    }
+    let stop = false;
+    setIo((prev) => ({ ...prev, loading: true }));
+    const mRead = ioUnit === "iops" ? "disk_read_iops" : "disk_read_bps";
+    const mWrite = ioUnit === "iops" ? "disk_write_iops" : "disk_write_bps";
+    Promise.all([
+      get(`/api/clients/${cid}/metrics?host=${encodeURIComponent(host)}&metric=${mRead}&range=${range}`).catch(() => null),
+      get(`/api/clients/${cid}/metrics?host=${encodeURIComponent(host)}&metric=${mWrite}&range=${range}`).catch(() => null),
+    ]).then(([r, w]) => {
+      if (!stop) {
+        setIo({
+          read: r?.points || [],
+          write: w?.points || [],
+          step: r?.step_seconds || w?.step_seconds || 300,
+          loading: false,
+        });
+      }
+    });
+    return () => { stop = true; };
+  }, [cid, host, range, ioUnit]);
+
+  useEffect(() => {
+    if (!cid || !host) {
+      setNet({ inPts: [], outPts: [], step: 300, loading: false });
+      return;
+    }
+    let stop = false;
+    setNet((prev) => ({ ...prev, loading: true }));
+    Promise.all([
+      get(`/api/clients/${cid}/metrics?host=${encodeURIComponent(host)}&metric=net_in_bps&range=${range}`).catch(() => null),
+      get(`/api/clients/${cid}/metrics?host=${encodeURIComponent(host)}&metric=net_out_bps&range=${range}`).catch(() => null),
+    ]).then(([i, o]) => {
+      if (!stop) {
+        setNet({
+          inPts: i?.points || [],
+          outPts: o?.points || [],
+          step: i?.step_seconds || o?.step_seconds || 300,
+          loading: false,
+        });
+      }
+    });
+    return () => { stop = true; };
+  }, [cid, host, range]);
+
+  return { io, net };
+}
+
+// Two-line chart (e.g. Disk read/write or Network in/out) with legend and dynamic Y scale.
+export function DualSeriesChart({ series = [], stepSeconds = 300, range = "6h", formatValue = fmtBps, loading = false, emptyText = "No data collected yet.", ariaLabel = "Traffic chart" }) {
+  const day = useShell().theme === "day";
+  const [hiRatio, setHiRatio] = useState(null);
+  const W = 680, H = 200, pad = 6;
+
+  const palette = [day ? "#0B89A1" : "#00C6FF", "#FA9137"];
+  const allValid = series.flatMap((s) => (s.points || []).filter((p) => p.avg != null));
+  const allTimes = allValid.map((p) => new Date(p.t).getTime());
+
+  if (loading && !allTimes.length) {
+    return <div className="flex h-[200px] items-center justify-center text-[12.5px] text-muted">Loading metrics…</div>;
+  }
+
+  const legend = (
+    <div className="mb-2 flex flex-wrap items-center gap-4 px-5 text-[11.5px] text-muted">
+      {series.map((s, idx) => (
+        <span key={s.label} className="inline-flex items-center gap-1.5">
+          <span className="size-2.5 rounded-full" style={{ background: palette[idx % palette.length] }} />
+          <span className="text-fg">{s.label}</span>
+        </span>
+      ))}
+    </div>
+  );
+
+  if (!allTimes.length) {
+    return (
+      <div className="pb-4">
+        {legend}
+        <div className="mx-5 flex h-[180px] items-center justify-center rounded-xl border border-dashed border-fg/10 text-[13px] text-muted/80">
+          {emptyText}
+        </div>
+      </div>
+    );
+  }
+
+  const maxVal = Math.max(1, ...allValid.map((p) => p.max ?? p.avg ?? 0)) * 1.15;
+  const y = (v) => H - pad - (Math.max(0, Math.min(maxVal, v)) / maxVal) * (H - pad * 2);
+  const t0 = Math.min(...allTimes);
+  const t1 = Math.max(...allTimes);
+  const span = Math.max(t1 - t0, 1);
+  const gapMs = (stepSeconds || 300) * 1000 * 2.5;
+  const xOf = (ms) => (span <= 1 ? W / 2 : pad + ((ms - t0) / span) * (W - pad * 2));
+
+  const ticks = [0, 0.25, 0.5, 0.75].map((f) => maxVal * f);
+  const axisTimes = [0, 0.25, 0.5, 0.75, 1].map((f) => fmtAxisTime(new Date(t0 + f * span).toISOString(), range));
+
+  const activeMs = hiRatio != null ? t0 + hiRatio * span : null;
+  const activeVals = activeMs != null ? series.map((s, idx) => {
+    const valid = (s.points || []).filter((p) => p.avg != null);
+    let best = null, bestD = Infinity;
+    for (const p of valid) {
+      const d = Math.abs(new Date(p.t).getTime() - activeMs);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    return { label: s.label, color: palette[idx % palette.length], point: best };
+  }).filter((v) => v.point) : [];
+
+  return (
+    <div className="pb-4">
+      {legend}
+      <div className="px-5">
+        <div className="relative" onMouseLeave={() => setHiRatio(null)}
+          onMouseMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setHiRatio(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)));
+          }}>
+          <svg viewBox={`0 0 ${W} ${H}`} className="block w-full" role="img" aria-label={ariaLabel}>
+            {ticks.map((v, ti) => (
+              <g key={ti}>
+                <line x1="0" x2={W} y1={y(v)} y2={y(v)} stroke={day ? "#003C51" : "#FFFFFF"} strokeOpacity={day ? 0.08 : 0.05} />
+                <text x="4" y={y(v) - 4} className="fill-muted font-mono text-[10px]" opacity="0.5">{formatValue(v)}</text>
+              </g>
+            ))}
+            {series.map((s, idx) => {
+              const color = palette[idx % palette.length];
+              const valid = (s.points || []).filter((p) => p.avg != null);
+              const segs = [];
+              let cur = [];
+              for (const p of valid) {
+                const ms = new Date(p.t).getTime();
+                const pt = { x: xOf(ms), y: y(p.avg), ms };
+                if (cur.length && ms - cur[cur.length - 1].ms > gapMs) { segs.push(cur); cur = [pt]; }
+                else cur.push(pt);
+              }
+              if (cur.length) segs.push(cur);
+              return (
+                <g key={s.label}>
+                  {segs.map((seg, si) => {
+                    if (seg.length === 1) return <circle key={si} cx={seg[0].x} cy={seg[0].y} r="3" fill={color} />;
+                    let d = `M${seg[0].x.toFixed(1)},${seg[0].y.toFixed(1)}`;
+                    for (let i = 1; i < seg.length; i++) {
+                      const [x0, y0] = [seg[i - 1].x, seg[i - 1].y];
+                      const [x1, y1] = [seg[i].x, seg[i].y];
+                      const mx = (x0 + x1) / 2;
+                      d += ` C${mx.toFixed(1)},${y0.toFixed(1)} ${mx.toFixed(1)},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+                    }
+                    return <path key={si} d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" />;
+                  })}
+                </g>
+              );
+            })}
+            {hiRatio != null && <line x1={pad + hiRatio * (W - pad * 2)} x2={pad + hiRatio * (W - pad * 2)} y1="0" y2={H} stroke={day ? "#003C51" : "#FFFFFF"} strokeOpacity="0.25" />}
+          </svg>
+          {hiRatio != null && activeVals.length > 0 && (
+            <div className="pointer-events-none absolute top-1 min-w-44 rounded-lg border border-fg/10 bg-raised px-2.5 py-1.5 text-[11.5px] shadow-pop"
+              style={{ left: `calc(${hiRatio * 100}% + ${hiRatio > 0.65 ? -190 : 12}px)` }}>
+              <div className="mb-1 font-mono text-muted/80">{fmtPointTime(activeVals[0].point.t)}</div>
+              {activeVals.map((v) => (
+                <div key={v.label} className="flex items-center gap-2">
+                  <span className="size-2 rounded-full" style={{ background: v.color }} />
+                  <span className="text-fg">{v.label}</span>
+                  <span className="ml-auto font-mono tabular text-fg">{formatValue(v.point.avg)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="mt-1 flex justify-between font-mono text-[10.5px] text-muted/70">
+          {axisTimes.map((t, i) => <span key={i}>{t}</span>)}
+        </div>
       </div>
     </div>
   );
