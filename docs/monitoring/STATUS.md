@@ -19,6 +19,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 ## Phase checklist
 
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
+  - [x] backend (16e5d9f, merged) · [ ] frontend
 
 - [ ] 1. Host metrics: `metrics.host`, tables, poll loop, rollups, `/usage`, `/metrics` · Monitoring charts, Fleet tiles
   - [x] backend (2cf366e) · [x] frontend (47b8de5, merged)
@@ -32,6 +33,19 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
   - [x] backend (0555b51) · [x] frontend (c0e6478, merged)
 
 ## Backend notes (Claude)
+
+- **Phase 6 backend landed** (16e5d9f, merged). `/usage` hosts have `io` and `net`, `/metrics` takes the six new
+  metrics, and the usage report has the four new columns at the end, all as in the contract. Connector is 0.13.0.
+  Checked with curl against the dev stack: every host returns real, changing `io`/`net`, and `/metrics?metric=net_in_bps`
+  returns points. Notes for the UI:
+  - `io`/`net` are `null` until collected (and for a connector older than 0.13.0, `net` stays `null`; `io` comes from
+    0.10.0 on). In a non-null object a single value can still be `null` (e.g. OCI sent one metric but not another).
+    Like a disk mount, a value that stops coming drops to `null` after 15 minutes.
+  - Values have one decimal. `/metrics` for these returns two-decimal `avg`/`max`, no `mount`, and an empty `points`
+    list (not an error) for a host that never sent them. Format bytes per second yourself (KB/s, MB/s).
+  - `/monitoring/source` lists `"net"` in a connector's `update_for` when it is older than 0.13.0 (`version_ok` is
+    unaffected). Nothing is gated on the version.
+  - Dev stack: SSH hosts move around ~0.2-1.6 MB/s disk read and ~0.05-1.5 MB/s network; hrprdapp01 comes from OCI.
 
 - **Phase 5 backend landed** (0555b51, merged): `/usage-report?month=YYYY-MM` (default this month; 400 for a bad or
   future month) returns the contract's CSV with a `Content-Disposition` file name; blank cells where nothing was
@@ -114,6 +128,13 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - Phase 1 landed: `LiveMonitoring.jsx` now displays per-host CPU/memory/disk charts (`GET /metrics`, 1h/6h/24h/7d range selector) and host tiles (`GET /usage`) with calm empty states when no data is collected yet; removed the disconnected banner; `Fleet.jsx` tiles show current CPU, disk %, and open alarm count.
 
 ## Decisions (approved by Rujul for now, to confirm with the lead architect)
+
+- Phase 6 (made by Claude while building, not yet reviewed): network traffic sums every interface except loopback
+  and virtual ones (`docker*`, `veth*`, `virbr*`, `br-*`, `cni*`, `flannel*`, `cali*`, `vxlan*`, `kube*`, `tunl*`,
+  `dummy*`), so bonded or VLAN setups count the bond and its slaves both (rare on OCI). OCI's `rate()` is already per
+  second, so OCI values are stored as is. SSH rates are divided by the real time between the two samples (from
+  `/proc/uptime`), not an assumed second. OCI wins metric by metric, as for cpu/mem. Stored metric names are
+  `io_read_bps`, `io_write_bps`, `io_read_iops`, `io_write_iops`, `net_in_bps`, `net_out_bps`.
 
 - Logs: every signed-in person can read them (Astute's staff are mostly operators and need them). Reads stay audited.
 
