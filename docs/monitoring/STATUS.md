@@ -21,6 +21,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] P1. Google sign-in lands in the new app (contract: P1)
   - [x] backend (00f5a4b) · [ ] frontend
 - [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)
+  - [x] backend (189016d) · [ ] frontend
 - [ ] P3. OCI boot and block volume backups, button and before patching (contract: P3)
 
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
@@ -38,6 +39,23 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
   - [x] backend (0555b51) · [x] frontend (c0e6478, merged)
 
 ## Backend notes (Claude)
+
+- **P2 backend landed** (189016d) (alarm levels per environment and tickets). Notes for the UI:
+  - `GET /alarm-rules` now has `overrides`, `tickets` and read-only `ticketing`. `tickets.system` is filled in with
+    the client's active ticketing system when nothing was saved. PUT answers with the full GET object; `overrides`
+    and `tickets` can be left out (kept as saved).
+  - Override errors are 400 sentences such as "There's no environment called X.", "HRPRD CPU: the critical
+    threshold must be above the warning one.", "HRPRD CPU: for_minutes must be a whole number from 0 to 120.",
+    "HRPRD: CPU is overridden twice." `env` is matched case-insensitively and saved with the inventory's spelling.
+  - `tickets.enabled: true` without a connected system → 400 "Connect Jira or ServiceNow first". `ticketing.connected`
+    means URL, project (Jira) and token are saved; it doesn't test the connection (Integrations → Test does).
+  - Alarms have `ticket` (`{key, url}` or null) and `ticket_error` (sentence or null). A failed ticket is retried
+    after 1, 2, 4 ... minutes (at most an hour); the error stays until a try succeeds.
+  - `POST /alarms/<id>/ticket`: 200 `{ticket}`, 400 not connected, 409 already has one (body includes `ticket`),
+    502 the ticketing system's error, 403 for viewers. Works for open and cleared alarms, tickets on or off.
+  - Escalation to critical and clearing add one comment each to the same ticket (ServiceNow: work notes).
+  - Dev stack: a stand-in Jira (project OPS) is connected for the demo client, so turning tickets on and letting a
+    disk alarm open raises `OPS-1xx`; the dev stack's console prints each ticket and comment.
 
 - **P1 backend landed** (00f5a4b) (Google sign-in lands in the new app). Notes for the UI:
   - A successful Google callback redirects to `/next/`; a refusal to `/next/?sso_error=<sentence>` (e.g.

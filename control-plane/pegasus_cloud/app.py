@@ -197,7 +197,7 @@ def init_db():
     c = connect()
     c.executescript(SCHEMA)
     c.executescript(mon.SCHEMA)
-    for table, cols in MIGRATIONS.items():
+    for table, cols in [*MIGRATIONS.items(), *mon.MIGRATIONS.items()]:
         have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
         for name, kind in cols:
             if name not in have:
@@ -4096,9 +4096,11 @@ def store_metrics(j, pairs):
     envs = {}
     for env, host, _ in env_of_hosts(cid):
         envs.setdefault(host, env)
-    events = mon.evaluate(db(), cid, by_host, envs, mon.get_rules(db(), cid)["rules"], t)
+    rules = mon.get_rules(db(), cid)
+    events = mon.evaluate(db(), cid, by_host, envs, rules["rules"], t, rules["overrides"])
     events += store_oci_alarms(cid, pairs, t)
     notify_alarms(cid, events)
+    kick_alarm_tickets(cid)
     return n
 
 
@@ -4127,6 +4129,8 @@ def monitor_tick(now=None, force=False):
             queue_metrics(c["id"], now)
         except Exception as e:                       # one client's problem never stops the others
             app.logger.warning("metrics round for %s not queued: %s", c["id"], e)
+    for c in db().execute("SELECT id FROM clients").fetchall():
+        kick_alarm_tickets(c["id"])                  # retries tickets that failed, in the background
     mon.rollup(db(), now, since=_monitor_state["rollup"] or None)
     _monitor_state["rollup"] = now
     if force or now - _monitor_state["cleanup"] > 3600:
@@ -4207,6 +4211,205 @@ def notify_alarms(cid, events):
     threading.Thread(target=deliver, daemon=True).start()
 
 
+# ---------------------------------------------------------------- tickets for alarms (Jira or ServiceNow)
+# One ticket per alarm, raised when an alarm is open at a severity the client chose and tickets are on. Going from
+# warning to critical and clearing add comments to the same ticket. Ticketing problems never hold up alarms: they are
+# kept on the alarm (ticket_error) and retried on a later round, waiting longer after each failure.
+ALARM_TICKETS_BACKGROUND = True
+_ticket_locks = {}
+
+
+def ticket_connected(cid, system):
+    """True when this client has the system set up (URL, project and token): enough to raise a ticket."""
+    if system not in TICKETING:
+        return False
+    cfg = ticket_cfg(cid, system)
+    if not cfg.get("url") or (system == "jira" and not cfg.get("project")):
+        return False
+    try:
+        ticket_client_of(system, cfg, box().open(get_setting(cid, f"{system}_token", "")))
+        return True
+    except Exception:
+        return False
+
+
+def ticketing_status(cid, system=None):
+    system = system if system in TICKETING else ticketing(cid)
+    cfg = ticket_cfg(cid, system)
+    return {"system": system, "connected": ticket_connected(cid, system),
+            "project": (cfg.get("project") or None) if system == "jira" else None}
+
+
+def alarm_link(a):
+    q = f"?host={quote_url(a['host'])}" if a["host"] else (f"?env={quote_url(a['env'])}" if a["env"] else "")
+    return f"{PUBLIC_URL or ''}/next/#/monitoring{q}"
+
+
+def quote_url(v):
+    from urllib.parse import quote
+    return quote(str(v), safe="")
+
+
+def num_text(v):
+    v = round(float(v), 1)
+    return str(int(v)) if v == int(v) else str(v)
+
+
+def alarm_ticket_text(a, client_name):
+    where = f" on {a['host']}" if a["host"] else ""
+    env = f" ({a['env']})" if a["env"] else ""
+    summary = f"[Pegasus] {a['title']}{where}{env}"
+    unit = "%" if a["metric"] in mon.PERCENT else ""
+    metric = mon.LABELS.get(a["metric"], a["metric"] or "OCI alarm") + (f" {a['mount']}" if a["mount"] else "")
+    lines = [f"Pegasus raised a {a['severity']} alarm for {client_name}.", "",
+             f"Metric: {metric if a['source'] != 'oci' else 'OCI Monitoring alarm'}"]
+    if a["value"] is not None:
+        lines.append(f"Value: {num_text(a['value'])}{unit}")
+    if a["threshold"] is not None:
+        lines.append(f"Threshold: {num_text(a['threshold'])}{unit} ({a['severity']})")
+    lines += [f"Host: {a['host'] or '-'}", f"Environment: {a['env'] or '-'}", f"First seen: {mon.isoz(a['first_seen'])}"]
+    if a["state"] == "cleared":
+        lines.append(f"Cleared: {mon.isoz(a['cleared_at'])}")
+    lines += ["", f"See it in Pegasus: {alarm_link(a)}", "", "Raised automatically by Pegasus, by Astute."]
+    return summary, "\n".join(lines)
+
+
+def alarm_ticket_client(cid, system):
+    return ticket_client_of(system, ticket_cfg(cid, system), box().open(get_setting(cid, f"{system}_token", "")))
+
+
+def raise_alarm_ticket(cid, a, system, actor="pegasus"):
+    """Create the ticket for one alarm (already claimed). Returns the ticket {key, url}; raises on failure (after
+    recording the error and when to try again)."""
+    client = db().execute("SELECT name FROM clients WHERE id=?", (cid,)).fetchone()
+    summary, text = alarm_ticket_text(a, client["name"] if client else cid)
+    try:
+        tc = alarm_ticket_client(cid, system)
+        key = tc.create_alarm(summary, text, a["severity"])
+        url = tc.incident_url(key) if hasattr(tc, "incident_url") else tc.browse(key)
+    except Exception as e:
+        ticket_failed(cid, a, f"Couldn't raise the {TICKETING[system][0]} ticket: {e}", actor)
+        raise
+    db().execute("UPDATE alarms SET ticket_system=?, ticket_key=?, ticket_url=?, ticket_error=NULL, ticket_sev=?, "
+                 "ticket_cleared=?, ticket_tries=0, ticket_next=NULL, ticket_busy=NULL WHERE id=?",
+                 (system, key, url, a["severity"], 1 if a["state"] == "cleared" else 0, a["id"]))
+    audit("alarm_ticket_created", cid, actor=actor, alarm=a["id"], ticket=key, system=system, title=a["title"],
+          severity=a["severity"])
+    return {"key": key, "url": url}
+
+
+def ticket_failed(cid, a, error, actor="pegasus"):
+    tries = (a["ticket_tries"] or 0) + 1
+    db().execute("UPDATE alarms SET ticket_error=?, ticket_tries=?, ticket_next=?, ticket_busy=NULL WHERE id=?",
+                 (error[:500], tries, time.time() + mon.ticket_backoff(tries), a["id"]))
+    if error[:500] != (a["ticket_error"] or ""):        # the same error again isn't news
+        audit("alarm_ticket_failed", cid, actor=actor, alarm=a["id"], ticket=a["ticket_key"] or "", error=error[:500])
+
+
+def comment_alarm_ticket(cid, a, text, done_sql):
+    try:
+        alarm_ticket_client(cid, a["ticket_system"]).alarm_comment(a["ticket_key"], text)
+    except Exception as e:
+        ticket_failed(cid, a, f"Couldn't update {a['ticket_key']}: {e}")
+        return False
+    db().execute(f"UPDATE alarms SET {done_sql}, ticket_error=NULL, ticket_tries=0, ticket_next=NULL, ticket_busy=NULL "
+                 "WHERE id=?", (a["id"],))
+    audit("alarm_ticket_updated", cid, actor="pegasus", alarm=a["id"], ticket=a["ticket_key"], note=text.split(".")[0])
+    return True
+
+
+def claim_alarm(aid, now):
+    return db().execute("UPDATE alarms SET ticket_busy=? WHERE id=? AND (ticket_busy IS NULL OR ticket_busy<?)",
+                        (now + 120, aid, now)).rowcount == 1
+
+
+def sync_alarm_tickets(cid, now=None):
+    """Raise, escalate and close out alarm tickets for one client. Returns how many tickets it touched."""
+    now = now or time.time()
+    settings = mon.get_rules(db(), cid)["tickets"]
+    system = settings.get("system") or ticketing(cid)
+    sevs = settings["severities"] if settings["enabled"] else []
+    marks = ",".join("?" * len(sevs)) or "''"
+    rows = db().execute(
+        "SELECT * FROM alarms WHERE client_id=? AND (ticket_next IS NULL OR ticket_next<=?) AND "
+        f"((ticket_key IS NULL AND state='open' AND severity IN ({marks})) OR (ticket_key IS NOT NULL AND "
+        "((state='open' AND severity='critical' AND ticket_sev='warning') OR (state='cleared' AND ticket_cleared=0)))) "
+        "ORDER BY id LIMIT 50", (cid, now, *sevs)).fetchall()
+    done = 0
+    for a in rows:
+        if not claim_alarm(a["id"], now):
+            continue                                    # another round is on it
+        a = db().execute("SELECT * FROM alarms WHERE id=?", (a["id"],)).fetchone()
+        try:
+            if not a["ticket_key"]:
+                if not ticket_connected(cid, system):
+                    ticket_failed(cid, a, f"{TICKETING[system][0]} isn't connected for this client any more.")
+                    continue
+                raise_alarm_ticket(cid, a, system)
+            elif a["state"] == "cleared":
+                comment_alarm_ticket(cid, a, f"Cleared. Pegasus saw the alarm clear at {mon.isoz(a['cleared_at'])}"
+                                     + (f" (last value {num_text(a['value'])}%)." if a["value"] is not None and
+                                        a["metric"] in mon.PERCENT else "."), "ticket_cleared=1")
+            else:
+                unit = "%" if a["metric"] in mon.PERCENT else ""
+                comment_alarm_ticket(cid, a, "Escalated to critical. " + a["title"]
+                                     + (f", threshold {num_text(a['threshold'])}{unit}" if a["threshold"] is not None else "")
+                                     + f", at {mon.isoz(a['last_seen'])}.", "ticket_sev='critical'")
+            done += 1
+        except Exception as e:                          # recorded on the alarm already; never stop the others
+            app.logger.warning("alarm ticket for alarm %s: %s", a["id"], e)
+        finally:
+            db().execute("UPDATE alarms SET ticket_busy=NULL WHERE id=?", (a["id"],))
+    return done
+
+
+def kick_alarm_tickets(cid):
+    """Run sync_alarm_tickets for a client in the background (one at a time per client), so a slow ticketing system
+    never holds up alarms or the connector."""
+    def work():
+        lock = _ticket_locks.setdefault(cid, threading.Lock())
+        if not lock.acquire(blocking=False):
+            return
+        try:
+            with app.app_context():
+                sync_alarm_tickets(cid)
+        except Exception as e:
+            app.logger.warning("alarm tickets for %s: %s", cid, e)
+        finally:
+            lock.release()
+    if not ALARM_TICKETS_BACKGROUND:
+        return work()
+    threading.Thread(target=work, daemon=True).start()
+
+
+@app.post("/api/clients/<cid>/alarms/<int:aid>/ticket")
+@need("operator")
+def alarm_ticket_now(cid, aid):
+    get_client(cid)
+    a = db().execute("SELECT * FROM alarms WHERE id=? AND client_id=?", (aid, cid)).fetchone()
+    if not a:
+        return jsonify(error="No such alarm."), 404
+    if a["ticket_key"]:
+        return jsonify(error=f"This alarm already has a ticket ({a['ticket_key']}).",
+                       ticket={"key": a["ticket_key"], "url": a["ticket_url"]}), 409
+    settings = mon.get_rules(db(), cid)["tickets"]
+    system = settings.get("system") or ticketing(cid)
+    if not ticket_connected(cid, system):
+        return jsonify(error="Connect Jira or ServiceNow first"), 400
+    now = time.time()
+    if not claim_alarm(aid, now):
+        return jsonify(error="A ticket is being raised for this alarm right now. Try again in a minute."), 409
+    try:
+        a = db().execute("SELECT * FROM alarms WHERE id=?", (aid,)).fetchone()
+        ticket = raise_alarm_ticket(cid, a, system, actor=actor_label())
+    except Exception:
+        a = db().execute("SELECT ticket_error FROM alarms WHERE id=?", (aid,)).fetchone()
+        return jsonify(error=a["ticket_error"] or "Couldn't raise the ticket."), 502
+    finally:
+        db().execute("UPDATE alarms SET ticket_busy=NULL WHERE id=?", (aid,))
+    return jsonify(ticket=ticket)
+
+
 @app.get("/api/clients/<cid>/alarms")
 @need("viewer")
 def get_alarms(cid):
@@ -4236,25 +4439,40 @@ def ack_alarm(cid, aid):
     return jsonify(ok=True)
 
 
+def alarm_rules_view(cid):
+    out = mon.get_rules(db(), cid)
+    out["tickets"] = dict(out["tickets"], system=out["tickets"].get("system") or ticketing(cid))
+    out["ticketing"] = ticketing_status(cid, out["tickets"]["system"])
+    return out
+
+
 @app.get("/api/clients/<cid>/alarm-rules")
 @need("viewer")
 def get_alarm_rules(cid):
     get_client(cid)
-    return jsonify(mon.get_rules(db(), cid))
+    return jsonify(alarm_rules_view(cid))
 
 
 @app.put("/api/clients/<cid>/alarm-rules")
 @need("operator")
 def put_alarm_rules(cid):
     get_client(cid)
+    body = request.get_json(silent=True)
     try:
-        clean = mon.clean_rules(request.get_json(silent=True))
+        clean = mon.clean_rules(body)
+        if "overrides" in body:
+            clean["overrides"] = mon.clean_overrides(body["overrides"], {e for e, _, _ in env_of_hosts(cid)})
+        if "tickets" in body:
+            clean["tickets"] = mon.clean_tickets(body["tickets"], [s_ for s_ in TICKETING if ticket_connected(cid, s_)],
+                                                 ticketing(cid))
     except ValueError as e:
         return jsonify(error=str(e)), 400
     before = mon.get_rules(db(), cid)
     mon.put_rules(db(), cid, clean, actor_label())
-    audit("alarm_rules_changed", cid, before=before, after=clean)
-    return jsonify(clean)
+    after = mon.get_rules(db(), cid)
+    audit("alarm_rules_changed", cid, before=before, after=after)
+    kick_alarm_tickets(cid)
+    return jsonify(alarm_rules_view(cid))
 
 
 @app.get("/api/clients/<cid>/usage")

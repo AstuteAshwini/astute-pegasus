@@ -29,6 +29,7 @@ DEFAULTS = {
     "done_transition": "",            # optional transition when it succeeds, e.g. "Done"
     "extra_fields": {"labels": ["pegasus", "cpu-patching"]},
     "block_self_approval": True,
+    "alarm_issue_type": "Task",       # what an alarm ticket is raised as (same project), e.g. Task, Incident, Bug
 }
 
 
@@ -84,7 +85,8 @@ def validate(body, c, has_token):
            "submit_transition": text("submit_transition", 60), "approved_statuses": approved,
            "rejected_statuses": names("rejected_statuses"), "start_transition": text("start_transition", 60),
            "done_transition": text("done_transition", 60), "extra_fields": extra,
-           "block_self_approval": bool(body.get("block_self_approval", c["block_self_approval"]))}
+           "block_self_approval": bool(body.get("block_self_approval", c["block_self_approval"])),
+           "alarm_issue_type": text("alarm_issue_type", 60) or "Task"}
     if enabled and not (new["url"] and new["project"] and (deployment == "datacenter" or new["user"])):
         problems.append("Fill in the Jira URL, project key and (for Jira Cloud) the account email before switching "
                         "approval on.")
@@ -224,6 +226,16 @@ class Jira:
             raise JiraError(f"Jira needs these fields on a {self.cfg['issue_type']}, which Pegasus doesn't fill in: "
                             f"{'; '.join(missing)}. Add them under Additional fields in the Jira settings.")
         return self.call("POST", "issue", {"fields": fields})["key"]
+
+    def create_alarm(self, summary, description, severity):
+        """An ordinary issue (alarm_issue_type, default Task) in the client's project for a monitoring alarm."""
+        fields = {"project": {"key": self.cfg["project"]}, "summary": summary[:250], "description": description,
+                  "issuetype": {"name": self.cfg.get("alarm_issue_type") or "Task"},
+                  "labels": ["pegasus", "pegasus-alarm", f"severity-{severity}"]}
+        return self.call("POST", "issue", {"fields": fields})["key"]
+
+    def alarm_comment(self, key, text):
+        self.comment(key, text)
 
     def issue(self, key):
         return self.call("GET", f"issue/{key}", params={"fields": "status,creator,reporter", "expand": "changelog"})

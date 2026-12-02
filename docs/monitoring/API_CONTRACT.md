@@ -228,6 +228,15 @@ ticket, never a new one.
 
 `POST /api/clients/<cid>/alarms/<id>/ticket` (operator) creates the ticket now for an alarm that has none →
 `{"ticket": {...}}`.
+Errors: 400 "Connect Jira or ServiceNow first" when no ticketing system is set up, 409 (with the existing `ticket`)
+when the alarm already has one, 502 with the ticketing system's error in `error` (also kept in `ticket_error`).
+It works whether or not automatic tickets are on.
+
+Notes (backend, 2026-12-02): `overrides` and `tickets` may be left out of a PUT (they keep their saved values), so a
+screen that only sends `rules` and `sla` still works. PUT answers with the same object as GET. `tickets.system`
+defaults to the client's active ticketing system. Jira alarm tickets are raised as issue type `Task` in the
+client's Jira project (labels `pegasus`, `pegasus-alarm`); ServiceNow alarm tickets are incidents. An override with
+both `warn` and `crit` empty switches that metric off for the environment.
 
 ## P3 · OCI boot and block volume backups (optional feature)
 

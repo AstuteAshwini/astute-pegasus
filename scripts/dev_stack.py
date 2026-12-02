@@ -84,6 +84,18 @@ class DevTickets:
         print(f"[dev tickets] {key} raised: {summary} (approved in {APPROVE_AFTER}s)")
         return key
 
+    def create_alarm(self, summary, description, severity):
+        DevTickets.n += 1
+        key = f"{self.cfg.get('project') or 'OPS'}-{100 + DevTickets.n}"
+        DevTickets.tickets[key] = {"summary": summary, "created": time.time(), "state": "open", "kind": "alarm",
+                                   "comments": []}
+        print(f"[dev tickets] {key} raised for an alarm ({severity}): {summary}")
+        return key
+
+    def alarm_comment(self, key, text):
+        DevTickets.tickets.setdefault(key, {"comments": []}).setdefault("comments", []).append(text)
+        print(f"[dev tickets] {key}: {text}")
+
     def transition(self, key, name):
         pass
 
@@ -205,6 +217,10 @@ def main():
     cfg = seed(cp, url)
     with cp.app.app_context():
         for c in cp.db().execute("SELECT id FROM clients").fetchall():
+            if not cp.get_setting(c["id"], "jira"):          # a stand-in Jira, approval off, for alarm tickets
+                cp.put_setting(c["id"], "jira", cp.jiramod.config({"url": "https://jira.example.com", "project": "OPS",
+                                                                    "user": "pegasus@beastute.com"}))
+                cp.put_setting(c["id"], "jira_token", cp.box().seal("dev-stack-token"))
             if not cp.get_setting(c["id"], "oci_monitoring"):
                 cp.put_setting(c["id"], "oci_monitoring", {"HRPRD": {"compartment_id": DEV_COMPARTMENT, "ok": None,
                                                                      "detail": "", "checked": None}})
