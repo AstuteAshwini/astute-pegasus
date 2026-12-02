@@ -38,6 +38,17 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Backend notes (Claude)
 
+- **P1 backend landed** (Google sign-in lands in the new app). Notes for the UI:
+  - A successful Google callback redirects to `/next/`; a refusal to `/next/?sso_error=<sentence>` (e.g.
+    "Use your beastute.com Google account.", "x@beastute.com doesn't have a Pegasus account. Ask a Pegasus admin to
+    add you.", "Google sign-in was cancelled."). Link the button to `/api/sso/google/start` with no parameters.
+  - `/api/sso/google/start?next=/` brings people back to `/` (the old app's button now does this); only `/` and
+    `/next/` are accepted, anything else falls back to `/next/` (no open redirect).
+  - `GET /api/session` always has `password_signin`: `"admins"` only when Google is configured and
+    `PEGASUS_PASSWORD_SIGNIN=admins`, otherwise `"everyone"` (the env var's old value `all` still works).
+  - deploy/oci/README.md has a checklist for the Internal OAuth web client. The real client (ID and secret) still
+    has to be created by a beastute.com Workspace admin.
+
 - **Phase 6 backend landed** (16e5d9f, merged). `/usage` hosts have `io` and `net`, `/metrics` takes the six new
   metrics, and the usage report has the four new columns at the end, all as in the contract. Connector is 0.13.0.
   Checked with curl against the dev stack: every host returns real, changing `io`/`net`, and `/metrics?metric=net_in_bps`
