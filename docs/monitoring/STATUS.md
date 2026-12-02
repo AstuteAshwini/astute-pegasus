@@ -18,6 +18,10 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Phase checklist
 
+- [ ] P1. Google sign-in lands in the new app (contract: P1)
+- [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)
+- [ ] P3. OCI boot and block volume backups, button and before patching (contract: P3)
+
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
   - [x] backend (16e5d9f, merged) · [x] frontend (2f04173)
 

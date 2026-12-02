@@ -174,3 +174,103 @@ Follow the job with the existing `GET /api/jobs/<jid>` (the job console already 
 `GET /api/clients/<cid>/usage-report?month=2026-11` → `text/csv` with columns
 `env,host,cpu_avg,cpu_max,mem_avg,mem_max,disk_max_pct,uptime_pct,disk_read_bps_avg,disk_write_bps_avg,net_in_bps_avg,net_out_bps_avg`
 (the last four were added later, at the end, so existing readers keep working).
+
+---
+
+# Added 2026-12-02: priorities 1–3
+
+## P1 · Google sign-in lands in the new app
+
+No new endpoints. Google sign-in already exists (`/api/sso/google/start`, `/api/sso/google/callback`, limited to the
+`PEGASUS_GOOGLE_DOMAIN` Workspace, e.g. beastute.com). Changes:
+
+- After a successful callback the server redirects to `/next/` (the new app), not `/`.
+- On failure it redirects to `/next/?sso_error=<plain sentence, URL-encoded>`; the sign-in screen shows that sentence
+  in an error banner and removes the parameter from the address bar.
+- `GET /api/session` (signed out) keeps returning `"google": true` when Google sign-in is configured, and adds
+  `"password_signin": "everyone" | "admins"` (from `PEGASUS_PASSWORD_SIGNIN`). When it is `"admins"`, the sign-in
+  screen shows **Sign in with Google** as the main button and the password form under a small "Admin sign-in" link.
+
+## P2 · Editable alarm levels and Jira tickets
+
+`GET/PUT /api/clients/<cid>/alarm-rules` gains two fields (the existing `rules` and `sla` are unchanged):
+
+```json
+{
+  "rules": [{"metric": "cpu", "warn": 85, "crit": null, "for_minutes": 10}],
+  "sla": {"prod": 99.9, "nonprod": 99.0},
+  "overrides": [
+    {"env": "HRPRD", "metric": "cpu", "warn": 80, "crit": 95, "for_minutes": 5}
+  ],
+  "tickets": {"enabled": true, "severities": ["critical"], "system": "jira"}
+}
+```
+
+- `rules` are the client's defaults. `overrides` replace a metric's levels for one environment; an environment
+  without an override uses the defaults. Validation: 1–100 for percentages, `warn` < `crit` when both are set,
+  `for_minutes` 0–120, `env` must exist. Metrics with levels: `cpu`, `mem`, `disk`.
+- `tickets.system` is `"jira"` or `"servicenow"` and uses the client's existing ticketing integration (Integrations
+  screen). `enabled` is refused with 400 "Connect Jira or ServiceNow first" when none is set up. `severities` is any
+  of `"warning"`, `"critical"`.
+- `GET` also returns `"ticketing": {"system": "jira", "connected": true, "project": "OPS"}` (read-only) so the screen
+  can show whether tickets are possible.
+
+Alarm objects in `GET /api/clients/<cid>/alarms` gain:
+
+```json
+"ticket": {"key": "OPS-123", "url": "https://astute.atlassian.net/browse/OPS-123"},
+"ticket_error": null
+```
+
+`ticket` is `null` until one exists. `ticket_error` is a plain sentence when creating the ticket failed (it is retried
+on the next loop). One ticket per alarm: escalation from warning to critical and clearing add a comment to the same
+ticket, never a new one.
+
+`POST /api/clients/<cid>/alarms/<id>/ticket` (operator) creates the ticket now for an alarm that has none →
+`{"ticket": {...}}`.
+
+## P3 · OCI boot and block volume backups (optional feature)
+
+OCI servers only. Off by default. It needs more than read-only access in the tenancy; until the policy allows it,
+backups fail with a clear message and nothing else is affected.
+
+`GET /api/clients/<cid>/environments/<env>/backups`
+
+```json
+{
+  "settings": {"before_patch": false, "include_block": true, "keep_days": 14},
+  "oci_hosts": ["hrprdapp01"],
+  "last_error": null,
+  "backups": [
+    {
+      "id": 41,
+      "host": "hrprdapp01",
+      "volume_kind": "boot",
+      "volume_name": "hrprdapp01 (Boot Volume)",
+      "backup_id": "ocid1.bootvolumebackup.oc1..aaaa",
+      "state": "AVAILABLE",
+      "reason": "pre-patch",
+      "job_id": "j_123",
+      "patch_job_id": "j_120",
+      "size_gb": 50,
+      "created_at": "2026-12-02T23:00:00Z",
+      "expires_at": "2026-12-16T23:00:00Z"
+    }
+  ]
+}
+```
+
+`volume_kind`: `boot` | `block`. `state`: OCI's own (`REQUEST_RECEIVED`, `CREATING`, `AVAILABLE`, `TERMINATING`,
+`TERMINATED`, `FAULTY`). `reason`: `manual` | `pre-patch`. Newest first, last 50.
+
+`PUT /api/clients/<cid>/environments/<env>/backups/settings` (operator) with the `settings` object → `{"ok": true}`.
+`keep_days` 1–90.
+
+`POST /api/clients/<cid>/environments/<env>/backups` (operator) with optional `{"hosts": ["hrprdapp01"]}` (default:
+every OCI host of the environment) → `{"job_id": "…"}`. Follow it in the job console like any job.
+
+Patching: when `before_patch` is on, OS and middleware patch plans for that environment get a first step
+`{"op": "volumes.backup", "title": "Back up boot and block volumes"}` before any change. The patch run waits until
+OCI has taken each backup (state `CREATING` or later, which is when the point-in-time copy exists) and stops if any
+backup fails. Restores are done in the OCI Console from the listed backup; Pegasus never restores or deletes volumes.
+Backups older than `keep_days` that Pegasus made (tagged `pegasus=true`) are deleted by the connector.
