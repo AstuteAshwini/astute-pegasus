@@ -19,6 +19,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 ## Phase checklist
 
 - [ ] P1. Google sign-in lands in the new app (contract: P1)
+  - [x] backend (00f5a4b) · [ ] frontend
 - [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)
 - [ ] P3. OCI boot and block volume backups, button and before patching (contract: P3)
 
@@ -38,7 +39,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Backend notes (Claude)
 
-- **P1 backend landed** (Google sign-in lands in the new app). Notes for the UI:
+- **P1 backend landed** (00f5a4b) (Google sign-in lands in the new app). Notes for the UI:
   - A successful Google callback redirects to `/next/`; a refusal to `/next/?sso_error=<sentence>` (e.g.
     "Use your beastute.com Google account.", "x@beastute.com doesn't have a Pegasus account. Ask a Pegasus admin to
     add you.", "Google sign-in was cancelled."). Link the button to `/api/sso/google/start` with no parameters.
