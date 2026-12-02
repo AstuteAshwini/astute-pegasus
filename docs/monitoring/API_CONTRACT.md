@@ -31,6 +31,8 @@ Plan: https://claude.ai/artifact/MAJnVVJikR7QKRs4o2qS77
       "mem": 63.0,
       "load1": 1.2,
       "disk": [{"mount": "/u01", "used_pct": 72.5}, {"mount": "/", "used_pct": 40.1}],
+      "io": {"read_bps": 1843200.0, "write_bps": 524288.0, "read_iops": 42.0, "write_iops": 17.5},
+      "net": {"in_bps": 262144.0, "out_bps": 1048576.0},
       "alarms_open": 1
     }
   ]
@@ -39,9 +41,13 @@ Plan: https://claude.ai/artifact/MAJnVVJikR7QKRs4o2qS77
 
 `source` is `"oci"` (OCI Monitoring) or `"ssh"` (read by the connector over SSH). Disk is always `"ssh"`.
 
+`io` is disk activity summed over the host's disks; `net` is network traffic summed over its interfaces (loopback
+left out). Both are per second over the last minute: `*_bps` in bytes per second, `*_iops` in operations per
+second. Either object, or any value in it, is `null` until collected (older connectors don't send `net`).
+
 ## History (charts)
 
-`GET /api/clients/<cid>/metrics?host=<host>&metric=<cpu|mem|load|disk>&range=<1h|6h|24h|7d|30d>[&mount=/u01]`
+`GET /api/clients/<cid>/metrics?host=<host>&metric=<metric>&range=<1h|6h|24h|7d|30d>[&mount=/u01]`
 
 ```json
 {
@@ -52,6 +58,19 @@ Plan: https://claude.ai/artifact/MAJnVVJikR7QKRs4o2qS77
   "points": [{"t": "2026-12-01T16:40:00Z", "avg": 38.0, "max": 52.4}]
 }
 ```
+
+`metric` is one of:
+
+| metric | unit | |
+|---|---|---|
+| `cpu`, `mem`, `disk` | percent | `disk` takes `mount` |
+| `load` | 1-minute load average | |
+| `disk_read_bps`, `disk_write_bps` | bytes per second | disk activity |
+| `disk_read_iops`, `disk_write_iops` | operations per second | disk activity |
+| `net_in_bps`, `net_out_bps` | bytes per second | network traffic |
+
+For a two-line chart (read and write, or in and out) call it once per metric. No alarm rules apply to the
+activity and traffic metrics.
 
 Steps: 1h → 60 s, 6h and 24h → 300 s, 7d → 3600 s, 30d → 86400 s. Gaps are left out, not zero-filled.
 
@@ -153,4 +172,5 @@ Follow the job with the existing `GET /api/jobs/<jid>` (the job console already 
 ## Usage report
 
 `GET /api/clients/<cid>/usage-report?month=2026-11` → `text/csv` with columns
-`env,host,cpu_avg,cpu_max,mem_avg,mem_max,disk_max_pct,uptime_pct`.
+`env,host,cpu_avg,cpu_max,mem_avg,mem_max,disk_max_pct,uptime_pct,disk_read_bps_avg,disk_write_bps_avg,net_in_bps_avg,net_out_bps_avg`
+(the last four were added later, at the end, so existing readers keep working).

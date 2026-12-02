@@ -18,6 +18,8 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Phase checklist
 
+- [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
+
 - [ ] 1. Host metrics: `metrics.host`, tables, poll loop, rollups, `/usage`, `/metrics` · Monitoring charts, Fleet tiles
   - [x] backend (2cf366e) · [x] frontend (47b8de5, merged)
 - [ ] 2. Alarms: rules, open/clear, ack, email · alarm list, Mission Control items, Settings thresholds
