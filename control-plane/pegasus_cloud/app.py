@@ -155,6 +155,11 @@ CREATE TABLE IF NOT EXISTS access_requests (id TEXT PRIMARY KEY, client_id TEXT 
 CREATE INDEX IF NOT EXISTS access_requests_client ON access_requests (client_id, requested_at);
 CREATE TABLE IF NOT EXISTS removed_environments (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, environment TEXT NOT NULL,
   servers TEXT NOT NULL, schedules TEXT NOT NULL, removed_by TEXT, removed_at REAL NOT NULL, restored_at REAL);
+CREATE TABLE IF NOT EXISTS volume_backups (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL,
+  env TEXT NOT NULL, host TEXT NOT NULL, volume_kind TEXT NOT NULL, volume_id TEXT, volume_name TEXT,
+  backup_id TEXT NOT NULL UNIQUE, state TEXT, reason TEXT NOT NULL, job_id TEXT, patch_job_id TEXT, size_gb REAL,
+  created_at REAL NOT NULL, expires_at REAL, updated_at REAL);
+CREATE INDEX IF NOT EXISTS volume_backups_env ON volume_backups (client_id, env, created_at);
 """
 MIGRATIONS = {"jobs": [("kind", "TEXT"), ("meta", "TEXT"), ("finalized", "INTEGER NOT NULL DEFAULT 0"),
                        ("for_connector", "TEXT")],
@@ -1393,7 +1398,7 @@ def plan_steps(servers, action):
 # what each action needs from the connector, for actions newer connectors added
 NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0",
                  "metrics": "0.10.0", "oci": "0.11.0", "logs": "0.12.0",
-                 "net": "0.13.0"}
+                 "net": "0.13.0", "backups": "0.14.0"}
 DEFAULT_PARALLEL = 4
 DEFAULT_KEEP_BACKUPS = 2
 # steps that can run on several servers at once: each is put in a phase (consecutive steps of one phase run together)
@@ -2039,6 +2044,7 @@ def finalize(j):
     history_from(j, pairs, j["finished_at"] or time.time())
     if kind == "metrics":
         store_metrics(j, pairs)
+    store_backups(j, pairs)
     if kind == "certs":
         store_certs(cid, j, pairs)
     if kind in ("levels", "apply"):
@@ -3008,7 +3014,9 @@ def apply_steps(cid, servers, plan, reboot=True):
     each middleware update, reboot the servers where Linux says it's needed, then start everything once (even after
     a failure), check status and read the levels again."""
     by_key = {host_key(s): s for s in unique_hosts(servers)}
-    steps = space_steps(cid, by_key, plan)
+    backup = backup_step(cid, servers[0]["environment"], reason="pre-patch") if servers else None
+    steps = [backup] if backup else []
+    steps += space_steps(cid, by_key, plan)
     steps += domain_steps(servers, "stop", ignore_failure=True)
     for hk in dict.fromkeys(p["host_key"] for p in plan):
         steps.append({"op": "host.idle", "target": target_of(by_key[hk]), "label": "Check nothing is still running"})
@@ -3229,11 +3237,14 @@ def patching_apply(cid):
         return jsonify(error="Download these first: " + ", ".join(missing)), 409
     if not plan:
         return jsonify(error="Nothing needs applying. Check patch levels again."), 400
-    if any(p["component"] == "os" for p in plan):
-        try:
+    try:
+        if any(p["component"] == "os" for p in plan):
             check_connectors_can(cid, "os")
-        except JobRefused as e:
-            return jsonify(error=str(e)), e.status
+        if backup_step(cid, env):
+            check_connectors_can(cid, "backups")
+    except JobRefused as e:
+        return jsonify(error=str(e) + (" Or turn off backing up volumes before patching." if "0.14" in str(e) else "")
+                       ), e.status
     if db().execute("SELECT 1 FROM jobs WHERE client_id=? AND environment=? AND status IN ('queued','running')",
                     (cid, env)).fetchone():
         return jsonify(error=f"Something is already running or queued for {env}."), 409
@@ -3261,6 +3272,210 @@ def patching_apply(cid):
     audit("apply_queued", cid, job=jid, environment=env, ticket=cr["jira_key"] if cr else None,
           plan=ev.plan_signature(plan))
     return jsonify(job=jid, steps=len(plan), change_request=cr["jira_key"] if cr else None)
+
+
+@app.get("/api/clients/<cid>/patching/preview")
+@need("viewer")
+def patching_preview(cid):
+    """The steps an apply would run now (same body as apply, as query parameters), without queuing anything."""
+    get_client(cid)
+    env = str(request.args.get("environment") or "")
+    servers = env_servers(cid, env)
+    if not servers:
+        return jsonify(error="That environment has no servers."), 404
+    groups, err = groups_for_scope(posture(cid, env)["hosts"], request.args.get("scope") or "all")
+    if err:
+        return jsonify(error=err), 400
+    plan, missing, err = build_apply_plan(cid, env, groups)
+    if err:
+        return jsonify(error=err), 400
+    steps = apply_steps(cid, servers, plan, reboot=request.args.get("reboot") != "false") if plan else []
+    return jsonify(environment=env, missing=missing, steps=[
+        {"op": st["op"], "title": st.get("title") or st.get("label") or st["op"],
+         "host": (st.get("target") or {}).get("host")} for st in steps])
+
+
+# ---------------------------------------------------------------- OCI volume backups (optional, OCI servers only)
+BACKUP_DEFAULTS = {"before_patch": False, "include_block": True, "keep_days": 14}
+BACKUP_TITLE = "Back up boot and block volumes"
+BACKUP_PENDING = ("REQUEST_RECEIVED", "CREATING", "TERMINATING")
+
+
+def backup_settings(cid, env):
+    return dict(BACKUP_DEFAULTS, **((get_setting(cid, "volume_backups", {}) or {}).get(env) or {}))
+
+
+def oci_hosts(cid, env):
+    """The environment's servers that OCI Monitoring has matched to an instance in its compartment: the ones Pegasus
+    can back up (by instance display name, like OCI metrics)."""
+    comp = (oci_settings(cid).get(env) or {}).get("compartment_id")
+    if not comp:
+        return []
+    seen = {r["host"] for r in db().execute("SELECT DISTINCT host FROM metric_latest WHERE client_id=? AND source='oci'",
+                                            (cid,))}
+    return [h for e, h, _ in env_of_hosts(cid) if e == env and h in seen]
+
+
+def backup_step(cid, env, hosts=None, reason="manual"):
+    """The volumes.backup step for an environment, or None. For patching (reason pre-patch) only when before_patch is
+    on and the environment has OCI servers."""
+    st = backup_settings(cid, env)
+    all_hosts = oci_hosts(cid, env)
+    if reason == "pre-patch" and not st["before_patch"]:
+        return None
+    hosts = [h for h in (hosts or all_hosts) if h in all_hosts]
+    if not hosts:
+        return None
+    return {"op": "volumes.backup", "title": BACKUP_TITLE, "label": BACKUP_TITLE, "env": env, "reason": reason,
+            "compartment_id": oci_settings(cid)[env]["compartment_id"], "hosts": hosts,
+            "include_block": bool(st["include_block"]), "keep_days": int(st["keep_days"]), "gate": True}
+
+
+def backup_refresh_step(cid, now):
+    """A read-only volumes.list step for this client's backups OCI is still working on (made in the last two days)."""
+    ids = [r["backup_id"] for r in db().execute(
+        f"SELECT backup_id FROM volume_backups WHERE client_id=? AND state IN ({','.join('?' * len(BACKUP_PENDING))}) "
+        "AND created_at>? ORDER BY created_at DESC LIMIT 100", (cid, *BACKUP_PENDING, now - 2 * 86400))]
+    if not ids:
+        return None
+    return {"op": "volumes.list", "backup_ids": ids, "label": "Read the state of volume backups",
+            "ignore_failure": True, "independent": True}
+
+
+def backup_status(cid, env, error):
+    st = get_setting(cid, "volume_backups_status", {}) or {}
+    st[env] = {"last_error": error, "at": time.time()}
+    put_setting(cid, "volume_backups_status", st)
+
+
+def store_backups(j, pairs):
+    """Keep what volumes.backup and volumes.list steps report (any job: a backup job, a patch run, a metrics round)."""
+    cid, now = j["client_id"], time.time()
+    for st, r in pairs:
+        data = r.get("data") if r and isinstance(r.get("data"), dict) else None
+        if st["op"] == "volumes.list" and data:
+            for b in data.get("backups") or []:
+                if isinstance(b, dict) and b.get("state"):
+                    db().execute("UPDATE volume_backups SET state=?, size_gb=COALESCE(?, size_gb), updated_at=? "
+                                 "WHERE client_id=? AND backup_id=?",
+                                 (str(b["state"])[:20], b.get("size_gb"), now, cid, str(b.get("backup_id"))))
+            continue
+        if st["op"] != "volumes.backup" or not r:
+            continue
+        env = st.get("env") or j["environment"] or ""
+        keep = int(st.get("keep_days") or BACKUP_DEFAULTS["keep_days"])
+        reason = "pre-patch" if st.get("reason") == "pre-patch" or j["kind"] == "apply" else "manual"
+        for b in (data or {}).get("backups") or []:
+            if not isinstance(b, dict) or not b.get("backup_id"):
+                continue
+            made = mon_time(b.get("created_at")) or now
+            db().execute("INSERT INTO volume_backups (client_id, env, host, volume_kind, volume_id, volume_name, "
+                         "backup_id, state, reason, job_id, patch_job_id, size_gb, created_at, expires_at, updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(backup_id) DO UPDATE SET "
+                         "state=excluded.state, updated_at=excluded.updated_at",
+                         (cid, env, str(b.get("host"))[:253], "boot" if b.get("volume_kind") == "boot" else "block",
+                          b.get("volume_id"), str(b.get("volume_name") or "")[:200], str(b["backup_id"])[:255],
+                          str(b.get("state") or "")[:20], reason, j["id"], j["id"] if reason == "pre-patch" else None,
+                          b.get("size_gb"), made, made + keep * 86400, now))
+        for gone in (data or {}).get("deleted") or []:
+            db().execute("UPDATE volume_backups SET state='TERMINATED', updated_at=? WHERE client_id=? AND backup_id=?",
+                         (now, cid, str(gone)))
+        ok = r.get("exit_code") == 0
+        error = None if ok else step_error(r)
+        backup_status(cid, env, error)
+        audit("volume_backups_taken" if ok else "volume_backups_failed", cid, actor="pegasus", environment=env,
+              job=j["id"], reason=reason, backups=len((data or {}).get("backups") or []),
+              deleted=len((data or {}).get("deleted") or []), **({"error": error} if error else {}))
+
+
+def mon_time(v):
+    try:
+        return dt.datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def backup_view(r):
+    return {"id": r["id"], "host": r["host"], "volume_kind": r["volume_kind"], "volume_name": r["volume_name"],
+            "backup_id": r["backup_id"], "state": r["state"], "reason": r["reason"], "job_id": r["job_id"],
+            "patch_job_id": r["patch_job_id"],
+            "size_gb": None if r["size_gb"] is None else (int(r["size_gb"]) if r["size_gb"] == int(r["size_gb"])
+                                                           else r["size_gb"]),
+            "created_at": mon.isoz(r["created_at"]), "expires_at": mon.isoz(r["expires_at"])}
+
+
+def env_or_404(cid, env):
+    if env not in {e for e, _, _ in env_of_hosts(cid)}:
+        abort(404)
+
+
+@app.get("/api/clients/<cid>/environments/<env>/backups")
+@need("viewer")
+def get_backups(cid, env):
+    get_client(cid)
+    env_or_404(cid, env)
+    rs = db().execute("SELECT * FROM volume_backups WHERE client_id=? AND env=? ORDER BY created_at DESC, id DESC "
+                      "LIMIT 50", (cid, env)).fetchall()
+    return jsonify(settings=backup_settings(cid, env), oci_hosts=oci_hosts(cid, env),
+                   last_error=((get_setting(cid, "volume_backups_status", {}) or {}).get(env) or {}).get("last_error"),
+                   backups=[backup_view(r) for r in rs])
+
+
+@app.put("/api/clients/<cid>/environments/<env>/backups/settings")
+@need("operator")
+def put_backup_settings(cid, env):
+    get_client(cid)
+    env_or_404(cid, env)
+    b = request.get_json(silent=True)
+    if not isinstance(b, dict):
+        return jsonify(error="Send before_patch, include_block and keep_days."), 400
+    new = backup_settings(cid, env)
+    for k in ("before_patch", "include_block"):
+        if k in b:
+            if not isinstance(b[k], bool):
+                return jsonify(error=f"{k} must be true or false."), 400
+            new[k] = b[k]
+    if "keep_days" in b:
+        k = b["keep_days"]
+        if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= 90:
+            return jsonify(error="Keep backups for 1 to 90 days."), 400
+        new["keep_days"] = k
+    allst = get_setting(cid, "volume_backups", {}) or {}
+    before = allst.get(env) or dict(BACKUP_DEFAULTS)
+    allst[env] = new
+    put_setting(cid, "volume_backups", allst)
+    audit("volume_backup_settings_changed", cid, environment=env, before=before, after=new)
+    return jsonify(ok=True)
+
+
+@app.post("/api/clients/<cid>/environments/<env>/backups")
+@need("operator")
+def post_backups(cid, env):
+    get_client(cid)
+    env_or_404(cid, env)
+    body = request.get_json(silent=True) or {}
+    hosts = body.get("hosts")
+    all_hosts = oci_hosts(cid, env)
+    if not all_hosts:
+        return jsonify(error="This environment has no OCI servers Pegasus can see. Set its compartment under OCI "
+                             "Monitoring and wait for OCI metrics first."), 400
+    if hosts is not None:
+        if not isinstance(hosts, list) or not hosts or any(h not in all_hosts for h in hosts):
+            return jsonify(error="Choose from the environment's OCI servers: " + ", ".join(all_hosts) + "."), 400
+    cons = capable_connectors(cid, "backups")
+    if not cons:
+        old = capable_connectors(cid, "metrics")
+        return jsonify(error=f"Update the connector to {NEEDS_VERSION['backups']} or newer first." if old
+                       else "No connector is online for this client."), 409
+    able = [c for c in cons if c["oci_sdk"]]
+    if not able:
+        return jsonify(error="OCI SDK not installed on the connector: run install.sh --oci on it."), 409
+    step = backup_step(cid, env, hosts)
+    # the connector tags each backup with the job id (freeform tag pegasus-job)
+    jid = queue_light_job(cid, "backup", f"back up OCI volumes of {env}", [step], able[0]["id"], ttl=QUEUE_TTL,
+                          env=env, created_by=who())
+    audit("volume_backups_queued", cid, job=jid, environment=env, hosts=step["hosts"])
+    return jsonify(job_id=jid)
 
 
 # ---------------------------------------------------------------- ticketing settings (per client)
@@ -3881,6 +4096,9 @@ def queue_metrics(cid, now=None):
         cons = able or cons
         if able:
             steps += oci
+    refresh = backup_refresh_step(cid, now)
+    if refresh and oci_able(cons[0]) and not is_newer(NEEDS_VERSION["backups"], cons[0]["version"] or "0"):
+        steps.append(refresh)
     return queue_light_job(cid, "metrics", "collect host metrics", steps, cons[0]["id"], ttl=max(2 * MONITOR_EVERY, 60),
                            parallel=METRICS_PARALLEL)
 

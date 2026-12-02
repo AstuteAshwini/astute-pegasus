@@ -23,6 +23,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)
   - [x] backend (189016d) · [ ] frontend
 - [ ] P3. OCI boot and block volume backups, button and before patching (contract: P3)
+  - [x] backend (5d33a67) · [ ] frontend
 
 - [ ] 6. Disk activity and network traffic: `/usage` `io` and `net`, six new `/metrics` metrics, report columns (contract updated 2026-12-02) · Disk activity and Network charts
   - [x] backend (16e5d9f, merged) · [x] frontend (2f04173)
@@ -39,6 +40,15 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
   - [x] backend (0555b51) · [x] frontend (c0e6478, merged)
 
 ## Backend notes (Claude)
+
+- **P3 backend landed** (5d33a67) (OCI volume backups). Connector is 0.14.0 (`volumes.backup`, `volumes.list`). Notes for the UI:
+  - Endpoints and shapes as in the contract, plus the P3 notes there (`oci_hosts` meaning, errors, `last_error`,
+    and a new read-only `GET /patching/preview` you can use to show the plan with the backup step).
+  - Hide or disable **Back up now** when `oci_hosts` is empty and say why (no compartment / no OCI data yet).
+  - The job console shows each volume as it's backed up; the list fills in when the job ends, with `CREATING` until
+    OCI finishes uploading (refreshed every minute), then `AVAILABLE`.
+  - Dev stack: HRPRD's hrprdapp01 is an OCI server with a boot volume and one block volume on the stand-in OCI API;
+    backups go `CREATING` at once and `AVAILABLE` about 20 seconds later.
 
 - **P2 backend landed** (189016d) (alarm levels per environment and tickets). Notes for the UI:
   - `GET /alarm-rules` now has `overrides`, `tickets` and read-only `ticketing`. `tickets.system` is filled in with
@@ -167,6 +177,26 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - Phase 1 landed: `LiveMonitoring.jsx` now displays per-host CPU/memory/disk charts (`GET /metrics`, 1h/6h/24h/7d range selector) and host tiles (`GET /usage`) with calm empty states when no data is collected yet; removed the disconnected banner; `Fleet.jsx` tiles show current CPU, disk %, and open alarm count.
 
 ## Decisions (approved by Rujul for now, to confirm with the lead architect)
+
+- P1-P3 (made by Claude while building, 2026-12-02, not yet reviewed):
+  - Google: success lands on `/next/`; `/api/sso/google/start?next=/` keeps the old app landing on `/` (only `/` and
+    `/next/` are honoured). `password_signin` is `"everyone"` unless Google is set up and `PEGASUS_PASSWORD_SIGNIN=admins`.
+  - Alarm tickets: Jira alarm tickets are a `Task` in the client's existing Jira project (labels `pegasus`,
+    `pegasus-alarm`; `alarm_issue_type` in the Jira settings can change the type), ServiceNow ones are incidents
+    (impact/urgency 2 for critical, 3 for warning). If tickets cover only critical, a warning alarm gets its ticket
+    when it escalates. Going back from critical to warning adds no comment; a second escalation isn't commented
+    again. Comments on existing tickets continue even if tickets are later switched off. Retries back off 1, 2, 4 ...
+    minutes up to an hour; each new error text is audited once. Ticket work runs in a background thread per client.
+  - Overrides: an override replaces all three values for its metric in that environment; `warn` and `crit` both
+    empty turns the metric off there. PUT may omit `overrides`/`tickets` (kept as saved).
+  - Volume backups: the connector calls the OCI Core REST API (the same endpoints and bodies the SDK's ComputeClient
+    and BlockstorageClient use, checked against SDK 2.150) signed by the SDK's instance-principal signer, like
+    `metrics.oci` does for Monitoring; this keeps one code path that the dev stack's stand-in API can serve.
+    OCI servers = servers OCI Monitoring matched in the environment's compartment. Retention only deletes
+    `pegasus=true` backups of the volumes just backed up, in state AVAILABLE. A failed retention doesn't fail the
+    backup. The patch step is a pre-flight "gate": if any backup fails, nothing else in the window runs (domains are
+    not stopped). Backups are recorded when their job ends (results arrive with the job's end); the monitoring round
+    follows CREATING ones (made in the last two days) with a read-only `volumes.list` step.
 
 - Phase 6 (made by Claude while building, not yet reviewed): network traffic sums every interface except loopback
   and virtual ones (`docker*`, `veth*`, `virbr*`, `br-*`, `cni*`, `flannel*`, `cali*`, `vxlan*`, `kube*`, `tunl*`,

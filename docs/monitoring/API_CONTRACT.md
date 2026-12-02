@@ -283,3 +283,23 @@ Patching: when `before_patch` is on, OS and middleware patch plans for that envi
 OCI has taken each backup (state `CREATING` or later, which is when the point-in-time copy exists) and stops if any
 backup fails. Restores are done in the OCI Console from the listed backup; Pegasus never restores or deletes volumes.
 Backups older than `keep_days` that Pegasus made (tagged `pegasus=true`) are deleted by the connector.
+
+Notes (backend, 2026-12-02):
+
+- `oci_hosts` are the environment's servers that OCI Monitoring has matched to an instance in the environment's
+  compartment (by display name, as for OCI metrics). With no compartment set, or before the first OCI round, the
+  list is empty and `POST .../backups` answers 400 with a sentence. Other errors: 400 for hosts that aren't OCI
+  servers, 409 when no connector is new enough (0.14.0) or none has the OCI SDK, 404 for an unknown environment.
+- The `PUT .../backups/settings` body may hold any of the three fields; the others keep their values. 400 sentences
+  for a non-boolean flag or `keep_days` outside 1-90.
+- `last_error` is the last backup run's problem for the environment (e.g. "Not authorised to back up volumes ...
+  manage boot-volume-backups ..."), `null` after a run that worked.
+- A backup appears in the list when its job (or the patch run it belongs to) finishes; until OCI finishes the upload
+  its `state` is `CREATING`, and the monitoring round reads it again each minute (a light, read-only step) until it
+  is `AVAILABLE` or `FAULTY`. Backups the connector deleted after `keep_days` turn `TERMINATED`.
+- `GET /api/clients/<cid>/patching/preview?environment=<env>&scope=all|<component~key>&reboot=true|false` (viewer)
+  returns the steps an apply would run now, `{"environment", "missing": [...], "steps": [{"op", "title",
+  "host"}]}`, without queuing anything; with `before_patch` on, the first step is `volumes.backup`. Same 400/404
+  answers as apply ("Check patch levels first.").
+- If `before_patch` is on and a connector is older than 0.14.0, apply answers 409 asking to update it or turn the
+  setting off.
