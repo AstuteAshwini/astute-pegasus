@@ -105,7 +105,10 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 - Phase 2 landed: `LiveMonitoring.jsx` adds the Alarms panel (`GET /alarms?state=open|all`, `POST /alarms/<id>/ack` for operators/admins); `LiveHome.jsx` adds firing alarms and near-full disks to the Mission Control attention list; `LiveSettings.jsx` adds the alarm thresholds and SLA targets editor (`GET/PUT /alarm-rules`, read-only for viewers).
 - Phase 1 landed: `LiveMonitoring.jsx` now displays per-host CPU/memory/disk charts (`GET /metrics`, 1h/6h/24h/7d range selector) and host tiles (`GET /usage`) with calm empty states when no data is collected yet; removed the disconnected banner; `Fleet.jsx` tiles show current CPU, disk %, and open alarm count.
 
-## Questions waiting on Rujul
+## Decisions (approved by Rujul for now, to confirm with the lead architect)
+
+Built as below. Rujul approved these defaults on 2026-12-01; they still need the lead architect's sign-off.
+
 
 - Default alarm thresholds and SLA targets per tier: the backend uses the contract's values as defaults (cpu 85% for
   10 min, mem 90% for 10 min, disk 85/95, SLA prod 99.9 / nonprod 99.0); each client can change them in Settings.
