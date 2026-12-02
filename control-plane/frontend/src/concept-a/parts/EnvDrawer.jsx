@@ -13,7 +13,7 @@ import { jobs, DOMAIN_STATES, people } from "../../shared/data.js";
 import { get, post } from "../../api/client.js";
 import { useLive, ago } from "../../api/live.jsx";
 import { Button, Pill, Segmented, StateDot, TierTag, Drawer, Field, inputCls, Confirm, ease, dots } from "../kit.jsx";
-import { MultiHostChart, DualSeriesChart, useHostTraffic, fmtBps, fmtIops, HOST_COLORS } from "./MetricChart.jsx";
+import { HostMetricsGrid } from "./MetricChart.jsx";
 import { Loading, EmptyBox, fmtTime } from "../liveKit.jsx";
 import { useShell } from "../App.jsx";
 import { envExtras, logFiles, logLines, envLink, signinLink, PS_CFG_HOME } from "../fleetExtras.js";
@@ -392,14 +392,13 @@ function Logs({ x, server, setServer, connector }) {
 function LiveMonitoringTab({ env, x, run, canOperate, openLogs }) {
   const cid = env.clientId;
   const hosts = env.hosts || [];
-  const [metric, setMetric] = useState("cpu");
   const [range, setRange] = useState("6h");
-  const [focus, setFocus] = useState(null);
-  const [hidden, setHidden] = useState({});
+  const [selectedHost, setSelectedHost] = useState(hosts[0] || "");
   const [usage, setUsage] = useState([]);
-  const [seriesList, setSeriesList] = useState([]);
-  const [stepSeconds, setStepSeconds] = useState(300);
-  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setSelectedHost((prev) => (hosts.includes(prev) ? prev : (hosts[0] || "")));
+  }, [env.name, hosts.join()]);
 
   useEffect(() => {
     let stop = false;
@@ -409,173 +408,52 @@ function LiveMonitoringTab({ env, x, run, canOperate, openLogs }) {
     return () => { stop = true; };
   }, [cid, env.name]);
 
-  useEffect(() => {
-    if (!hosts.length || metric === "disk") { setLoading(false); return; }
-    let stop = false;
-    setLoading(true);
-    Promise.all(
-      hosts.map((h) =>
-        get(`/api/clients/${cid}/metrics?host=${encodeURIComponent(h)}&metric=${metric}&range=${range}`)
-          .then((d) => ({ host: h, points: d?.points || [], step: d?.step_seconds || 300 }))
-          .catch(() => ({ host: h, points: [], step: 300 }))
-      )
-    ).then((res) => {
-      if (stop) return;
-      setSeriesList(res.map((r) => ({ host: r.host, points: r.points })));
-      if (res[0]?.step) setStepSeconds(res[0].step);
-      setLoading(false);
-    });
-    return () => { stop = true; };
-  }, [cid, hosts.join(), metric, range]);
-
   const usageByHost = Object.fromEntries(usage.map((u) => [u.host, u]));
-  const selServer = focus ? x.servers.find((s) => s.host === focus) : null;
-  const selUsage = focus ? usageByHost[focus] : null;
-  const [ioUnit, setIoUnit] = useState("bps");
-  const trafficHost = focus || hosts[0] || null;
-  const traffic = useHostTraffic(cid, trafficHost, range, ioUnit);
+  const activeHostName = hosts.includes(selectedHost) ? selectedHost : (hosts[0] || null);
+  const hostObj = activeHostName ? (usageByHost[activeHostName] || { host: activeHostName, env: env.name }) : null;
+  const selServer = activeHostName ? x.servers.find((s) => s.host === activeHostName) : null;
+
+  if (!hosts.length) return <EmptyBox>No hosts in this environment yet.</EmptyBox>;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Segmented size="sm" layoutId="live-env-metric" ariaLabel="Environment metric" value={metric} onChange={setMetric}
-          options={[{ value: "cpu", label: "CPU" }, { value: "mem", label: "Memory" }, { value: "disk", label: "Disk" }]} />
-        <Segmented size="sm" layoutId="live-env-range" ariaLabel="Environment metric range" value={range} onChange={setRange}
-          options={["1h", "6h", "24h", "7d"]} />
-        <span className="text-[11.5px] text-muted/80">{hosts.length} host{hosts.length === 1 ? "" : "s"}</span>
+        <label className="flex min-w-0 items-center gap-2 text-[12.5px]">
+          <span className="font-medium text-muted">Server</span>
+          <select aria-label="Server" value={activeHostName || ""} onChange={(e) => setSelectedHost(e.target.value)}
+            className={cx(inputCls, "h-9 w-auto max-w-full font-mono text-[12.5px]")}>
+            {hosts.map((h) => {
+              const u = usageByHost[h];
+              return (
+                <option key={h} value={h} className="bg-raised">
+                  {h}{u?.source ? ` · ${u.source.toUpperCase()}` : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <div className="sm:ml-auto">
+          <Segmented size="sm" layoutId="live-env-range" ariaLabel="Environment metric range" value={range} onChange={setRange}
+            options={["1h", "6h", "24h", "7d"]} />
+        </div>
       </div>
 
-      <div className="rounded-xl border border-fg/[0.08] bg-well p-4 day:bg-white">
-        {metric === "disk" ? (
-          usage.length ? (
-            <div className="space-y-3">
-              {usage.map((u) => {
-                const primary = u.disk?.find((d) => d.mount === "/u01") || u.disk?.[0];
-                const pct = primary?.used_pct;
-                return (
-                  <button key={u.host} type="button" onClick={() => setFocus(u.host === focus ? null : u.host)}
-                    className={cx("block w-full text-left", focus && focus !== u.host && "opacity-45")}>
-                    <div className="mb-1 flex text-[12px]">
-                      <span className="font-mono text-fg">{u.host}</span>
-                      <span className="ml-2 font-mono text-muted/70">{primary?.mount || "/u01"}</span>
-                      <span className={cx("ml-auto tabular", pct != null && pct >= 85 ? "font-semibold text-risk day:text-navy" : "text-muted")}>
-                        {pct != null ? `${pct.toFixed(1)}%` : "–"}
-                      </span>
-                    </div>
-                    <div className="h-2.5 overflow-hidden rounded-full bg-fg/[0.06]">
-                      <div className={cx("h-full rounded-full transition-all", pct != null && pct >= 85 ? "bg-orange" : "bg-teal")}
-                        style={{ width: `${Math.min(100, Math.max(0, pct || 0))}%` }} />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <EmptyBox>No disk data collected yet.</EmptyBox>
-          )
-        ) : (
-          <MultiHostChart
-            seriesList={seriesList}
-            stepSeconds={stepSeconds}
-            range={range}
-            threshold={metric === "mem" ? 90 : 85}
-            focus={focus}
-            hidden={hidden}
-            onFocus={setFocus}
-            loading={loading}
-          />
-        )}
+      {hostObj && <HostMetricsGrid cid={cid} hostObj={hostObj} range={range} columns={1} every={30000} />}
 
-        {hosts.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2 border-t border-fg/[0.06] pt-3">
-            {hosts.map((h, i) => (
-              <button key={h} type="button" onClick={() => setFocus(h === focus ? null : h)}
-                onDoubleClick={() => setHidden((prev) => ({ ...prev, [h]: !prev[h] }))}
-                className={cx("flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px]",
-                  focus === h ? "border-accent bg-accent/10 text-fg" : "border-fg/10 text-muted hover:text-fg",
-                  hidden[h] && "line-through opacity-50")}>
-                <span className="size-2 rounded-full" style={{ background: HOST_COLORS[i % HOST_COLORS.length] }} />
-                <span className="font-mono">{h}</span>
-              </button>
-            ))}
-            <span className="ml-auto self-center text-[11px] text-muted/70">Click a host to drill in · double-click to hide</span>
-          </div>
-        )}
-      </div>
-
-      {focus && (selUsage || selServer) && (
-        <div className="rounded-xl border border-accent/30 bg-surface p-4 day:bg-[linear-gradient(160deg,#FFFFFF,#E6F4F1)]">
-          <div className="flex flex-wrap items-center gap-2">
-            {selServer && <StateDot state={selServer.state} size={8} />}
-            <span className="font-mono text-[14px] font-semibold text-fg">{focus}</span>
-            {selServer && <span className="text-[12px] text-muted/80">{ROLE_LABEL[selServer.role]} · {selServer.domain} · {selServer.ip}</span>}
-            <button type="button" onClick={() => setFocus(null)} className="ml-auto rounded p-1 text-muted hover:text-fg" aria-label="Close host details"><X className="size-4" /></button>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {[
-              ["CPU now", selUsage?.cpu != null ? `${selUsage.cpu.toFixed(1)}%` : "–", selUsage?.cpu >= 85],
-              ["Memory now", selUsage?.mem != null ? `${selUsage.mem.toFixed(1)}%` : "–", selUsage?.mem >= 90],
-              ["Disk (/u01)", (() => { const d = selUsage?.disk?.find((x) => x.mount === "/u01") || selUsage?.disk?.[0]; return d?.used_pct != null ? `${d.used_pct.toFixed(1)}%` : "–"; })(), (selUsage?.disk || []).some((d) => d.used_pct >= 85)],
-            ].map(([l, v, hot]) => (
-              <div key={l} className="rounded-lg border border-fg/[0.08] bg-well px-3 py-2 day:bg-white">
-                <div className="text-[11px] text-muted/80">{l}</div>
-                <div className={cx("font-display text-[18px] font-bold tabular", hot ? "text-risk day:text-navy" : "text-fg")}>{v}</div>
-              </div>
-            ))}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {canOperate && selServer && (
+      {selServer && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-fg/[0.08] bg-well p-3 day:bg-white">
+          <StateDot state={selServer.state} size={8} />
+          <span className="font-mono text-[13px] font-semibold text-fg">{selServer.host}</span>
+          <span className="text-[12px] text-muted/80">{ROLE_LABEL[selServer.role]} · {selServer.domain}</span>
+          <div className="ml-auto flex flex-wrap gap-2">
+            {canOperate && (
               <>
                 <Button size="sm" icon={Play} onClick={() => run({ id: "start", label: "Start" }, selServer)}>Start</Button>
                 <Button size="sm" variant="danger" icon={Square} onClick={() => run({ id: "stop", label: "Stop" }, selServer)}>Stop</Button>
                 <Button size="sm" icon={Eraser} onClick={() => run({ id: "clearcache", label: "Clear cache" }, selServer)}>Clear cache</Button>
               </>
             )}
-            <Button size="sm" variant="ghost" icon={FileText} className="ml-auto" onClick={() => openLogs(focus)}>Open logs</Button>
-          </div>
-        </div>
-      )}
-
-      {trafficHost && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="rounded-xl border border-fg/[0.08] bg-well pt-4 day:bg-white">
-            <div className="mb-2 flex flex-wrap items-center gap-2 px-5">
-              <span className="text-[13px] font-semibold text-fg">Disk activity</span>
-              <span className="font-mono text-[11.5px] text-muted">{trafficHost}</span>
-              <div className="ml-auto">
-                <Segmented size="sm" layoutId="env-io-unit" ariaLabel="Environment disk activity unit" value={ioUnit} onChange={setIoUnit}
-                  options={[{ value: "bps", label: "Throughput" }, { value: "iops", label: "IOPS" }]} />
-              </div>
-            </div>
-            <DualSeriesChart
-              series={[
-                { label: "Read", points: traffic.io.read },
-                { label: "Write", points: traffic.io.write },
-              ]}
-              stepSeconds={traffic.io.step}
-              range={range}
-              formatValue={ioUnit === "iops" ? fmtIops : fmtBps}
-              loading={traffic.io.loading}
-              ariaLabel={`Disk activity for ${trafficHost}`}
-            />
-          </div>
-
-          <div className="rounded-xl border border-fg/[0.08] bg-well pt-4 day:bg-white">
-            <div className="mb-2 flex flex-wrap items-center gap-2 px-5">
-              <span className="text-[13px] font-semibold text-fg">Network traffic</span>
-              <span className="font-mono text-[11.5px] text-muted">{trafficHost}</span>
-            </div>
-            <DualSeriesChart
-              series={[
-                { label: "In", points: traffic.net.inPts },
-                { label: "Out", points: traffic.net.outPts },
-              ]}
-              stepSeconds={traffic.net.step}
-              range={range}
-              formatValue={fmtBps}
-              loading={traffic.net.loading}
-              ariaLabel={`Network traffic for ${trafficHost}`}
-            />
+            <Button size="sm" variant="ghost" icon={FileText} onClick={() => openLogs(selServer.host)}>Open logs</Button>
           </div>
         </div>
       )}
