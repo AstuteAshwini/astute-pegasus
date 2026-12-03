@@ -34,7 +34,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, abort, g, jsonify, request, send_file, send_from_directory, session
 
-from . import __version__, advisory, auth, evaluate as ev, jira as jiramod, mailer, protocol, servicenow as snmod, sshkeys
+from . import __version__, advisory, auth, evaluate as ev, jira as jiramod, mailer, monitoring as mon, protocol, \
+    servicenow as snmod, sshkeys
 
 DATA_DIR = Path(os.environ.get("PEGASUS_DATA", Path(__file__).resolve().parent.parent / "data"))
 DB_PATH = DATA_DIR / "pegasus.db"
@@ -65,6 +66,8 @@ THREADS = int(os.environ.get("PEGASUS_THREADS", "48"))      # connectors hold on
 STATUS_EVERY = int(os.environ.get("PEGASUS_STATUS_EVERY", "600"))
 # Patch watch: how often Pegasus re-reads every environment's patch levels and Oracle's latest releases by itself.
 PATCH_WATCH_HOURS = float(os.environ.get("PEGASUS_PATCH_WATCH_HOURS", "24"))
+# Monitoring: how often (seconds) Pegasus asks each client's connector for host metrics; 0 turns the loop off.
+MONITOR_EVERY = int(os.environ.get("PEGASUS_MONITOR_EVERY", "60"))
 # Sign in with Google (OpenID Connect). Only people who already have a Pegasus account (same email) get in; Pegasus
 # keeps deciding what each of them can see and do. GOOGLE_DOMAIN limits it to one Google Workspace (e.g. beastute.com).
 GOOGLE_CLIENT_ID = os.environ.get("PEGASUS_GOOGLE_CLIENT_ID", "")
@@ -73,7 +76,9 @@ GOOGLE_DOMAIN = os.environ.get("PEGASUS_GOOGLE_DOMAIN", "").strip().lower()
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = os.environ.get("PEGASUS_GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
 # Who may still sign in with a password once Google sign-in is on: "all" (default) or "admins" (a break-glass way in).
-PASSWORD_SIGNIN = os.environ.get("PEGASUS_PASSWORD_SIGNIN", "all").strip().lower()
+PASSWORD_SIGNIN = os.environ.get("PEGASUS_PASSWORD_SIGNIN", "everyone").strip().lower()
+if PASSWORD_SIGNIN == "all":                                     # the old spelling
+    PASSWORD_SIGNIN = "everyone"
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_./~\-]{1,255}$")
@@ -150,13 +155,19 @@ CREATE TABLE IF NOT EXISTS access_requests (id TEXT PRIMARY KEY, client_id TEXT 
 CREATE INDEX IF NOT EXISTS access_requests_client ON access_requests (client_id, requested_at);
 CREATE TABLE IF NOT EXISTS removed_environments (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, environment TEXT NOT NULL,
   servers TEXT NOT NULL, schedules TEXT NOT NULL, removed_by TEXT, removed_at REAL NOT NULL, restored_at REAL);
+CREATE TABLE IF NOT EXISTS volume_backups (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL,
+  env TEXT NOT NULL, host TEXT NOT NULL, volume_kind TEXT NOT NULL, volume_id TEXT, volume_name TEXT,
+  backup_id TEXT NOT NULL UNIQUE, state TEXT, reason TEXT NOT NULL, job_id TEXT, patch_job_id TEXT, size_gb REAL,
+  created_at REAL NOT NULL, expires_at REAL, updated_at REAL);
+CREATE INDEX IF NOT EXISTS volume_backups_env ON volume_backups (client_id, env, created_at);
 """
-MIGRATIONS = {"jobs": [("kind", "TEXT"), ("meta", "TEXT"), ("finalized", "INTEGER NOT NULL DEFAULT 0")],
+MIGRATIONS = {"jobs": [("kind", "TEXT"), ("meta", "TEXT"), ("finalized", "INTEGER NOT NULL DEFAULT 0"),
+                       ("for_connector", "TEXT")],
               "connectors": [("public_key", "TEXT"), ("cert_serial", "TEXT"), ("cert_not_after", "REAL"),
                              ("cert_issued_at", "REAL"), ("prev_public_key", "TEXT"), ("prev_until", "REAL"),
                              ("update_to", "TEXT"), ("update_state", "TEXT"), ("update_version", "TEXT"),
                              ("update_detail", "TEXT"), ("update_at", "REAL"), ("can_update", "INTEGER"),
-                             ("update_requested_at", "REAL")],
+                             ("update_requested_at", "REAL"), ("last_sample", "REAL"), ("oci_sdk", "INTEGER")],
               "access_keys": [("expires_on", "TEXT")],
               "users": [("invite_hash", "TEXT"), ("invite_expires", "REAL")],
               "schedules": [("plan", "TEXT")],
@@ -190,7 +201,8 @@ def close_db(_):
 def init_db():
     c = connect()
     c.executescript(SCHEMA)
-    for table, cols in MIGRATIONS.items():
+    c.executescript(mon.SCHEMA)
+    for table, cols in [*MIGRATIONS.items(), *mon.MIGRATIONS.items()]:
         have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
         for name, kind in cols:
             if name not in have:
@@ -376,7 +388,8 @@ def session_info():
     out = {"auth": bool(u), "setup_needed": n == 0, "version": __version__,
            "signing_key": protocol.fingerprint(protocol.public_key_b64(signing_key())),
            "setup_needs_password": bool(ADMIN_PASSWORD), "stage": session.get("stage"),
-           "google": google_enabled(), "password_signin": PASSWORD_SIGNIN if google_enabled() else "all"}
+           "google": google_enabled(),
+           "password_signin": "admins" if google_enabled() and PASSWORD_SIGNIN == "admins" else "everyone"}
     if u:
         out["user"] = user_view(u)
         out["who"] = u["name"] or u["email"]
@@ -521,10 +534,18 @@ def sso_signer():
     return URLSafeTimedSerializer(app.secret_key, salt="pegasus-google-sso")
 
 
-def sso_fail(message, email=""):
+# Where the browser lands after Google: the new app by default; the old one asks for "/" with ?next=/.
+SSO_LANDINGS = ("/next/", "/")
+
+
+def sso_landing(value):
+    return value if value in SSO_LANDINGS else "/next/"
+
+
+def sso_fail(message, email="", landing="/next/"):
     from urllib.parse import quote
     audit("google_sign_in_refused", actor=email or "unknown", reason=message)
-    r = app.redirect("/?sso_error=" + quote(message))
+    r = app.redirect(sso_landing(landing) + "?sso_error=" + quote(message))
     r.delete_cookie("pegasus_sso", path="/api/sso/")
     return r
 
@@ -551,8 +572,9 @@ def google_exchange(code, verifier):
 def google_start():
     import base64
     from urllib.parse import urlencode
+    landing = sso_landing(request.args.get("next", ""))
     if not google_enabled():
-        return app.redirect("/?sso_error=" + "Google%20sign-in%20isn%27t%20set%20up.")
+        return app.redirect(landing + "?sso_error=" + "Google%20sign-in%20isn%27t%20set%20up.")
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     params = {"client_id": GOOGLE_CLIENT_ID, "redirect_uri": google_redirect_uri(), "response_type": "code",
@@ -562,7 +584,7 @@ def google_start():
         params["hd"] = GOOGLE_DOMAIN
     r = app.redirect(GOOGLE_AUTH_URL + "?" + urlencode(params))
     # Google sends the browser back from another site, so this short-lived cookie is Lax (the session cookie is Strict)
-    r.set_cookie("pegasus_sso", sso_signer().dumps({"s": state, "n": nonce, "v": verifier}), max_age=600,
+    r.set_cookie("pegasus_sso", sso_signer().dumps({"s": state, "n": nonce, "v": verifier, "l": landing}), max_age=600,
                  path="/api/sso/", httponly=True, samesite="Lax", secure=app.config["SESSION_COOKIE_SECURE"])
     return r
 
@@ -575,14 +597,15 @@ def google_callback():
         saved = sso_signer().loads(request.cookies.get("pegasus_sso", ""), max_age=600)
     except Exception:
         return sso_fail("The Google sign-in took too long or started in another browser. Try again.")
+    fail = functools.partial(sso_fail, landing=sso_landing(saved.get("l", "")))
     if request.args.get("error"):
-        return sso_fail("Google sign-in was cancelled.")
+        return fail("Google sign-in was cancelled.")
     if not hmac.compare_digest(str(request.args.get("state", "")), saved["s"]):
-        return sso_fail("The Google sign-in didn't match. Try again.")
+        return fail("The Google sign-in didn't match. Try again.")
     try:
         claims = google_exchange(str(request.args.get("code", "")), saved["v"])
     except Exception as e:
-        return sso_fail(f"Couldn't finish signing in with Google: {e}")
+        return fail(f"Couldn't finish signing in with Google: {e}")
     email = str(claims.get("email") or "").strip().lower()
     problems = [
         claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com") and "issuer",
@@ -592,19 +615,19 @@ def google_callback():
         claims.get("email_verified") not in (True, "true") and "unverified email"]
     problems = [p for p in problems if p]
     if problems:
-        return sso_fail("Google's answer didn't check out (" + ", ".join(problems) + ").", email)
+        return fail("Google's answer didn't check out (" + ", ".join(problems) + ").", email)
     if GOOGLE_DOMAIN and str(claims.get("hd") or "").lower() != GOOGLE_DOMAIN:
-        return sso_fail(f"Use your {GOOGLE_DOMAIN} Google account.", email)
+        return fail(f"Use your {GOOGLE_DOMAIN} Google account.", email)
     u = db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
     if not u or u["disabled"]:
-        return sso_fail(f"{email} doesn't have a Pegasus account. Ask a Pegasus admin to add you.", email)
+        return fail(f"{email} doesn't have a Pegasus account. Ask a Pegasus admin to add you.", email)
     if u["must_change"]:
         # a temporary password from an admin is no longer needed: retire it rather than leave it usable
         db().execute("UPDATE users SET must_change=0, pw_hash=?, invite_hash='', invite_expires=0 WHERE id=?",
                      (auth.hash_password(secrets.token_urlsafe(32)), u["id"]))
     signed_in(u)
     audit("signed_in_with_google", actor=u["email"])
-    r = app.redirect("/")
+    r = app.redirect(sso_landing(saved.get("l", "")))
     r.delete_cookie("pegasus_sso", path="/api/sso/")
     return r
 
@@ -1373,7 +1396,9 @@ def plan_steps(servers, action):
 
 
 # what each action needs from the connector, for actions newer connectors added
-NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0"}
+NEEDS_VERSION = {"clearcache": "0.4.0", "os": "0.5.0", "space": "0.6.0", "parallel": "0.7.0", "certs": "0.9.0",
+                 "metrics": "0.10.0", "oci": "0.11.0", "logs": "0.12.0",
+                 "net": "0.13.0", "backups": "0.14.0"}
 DEFAULT_PARALLEL = 4
 DEFAULT_KEEP_BACKUPS = 2
 # steps that can run on several servers at once: each is put in a phase (consecutive steps of one phase run together)
@@ -1829,7 +1854,8 @@ def job_view(j, with_steps=False):
 
 def recent_jobs(cid, limit=25):
     return [job_view(j) for j in db().execute(
-        "SELECT * FROM jobs WHERE client_id=? AND COALESCE(kind,'')<>'status_auto' ORDER BY created_at DESC LIMIT ?",
+        "SELECT * FROM jobs WHERE client_id=? AND COALESCE(kind,'') NOT IN ('status_auto','metrics','oci_test','logs') "
+        "ORDER BY created_at DESC LIMIT ?",
         (cid, limit))]
 
 
@@ -2015,6 +2041,10 @@ def finalize(j):
     meta = jload(j["meta"], {}) or {}
     pairs = step_results(j)
     record_states(j, pairs)
+    history_from(j, pairs, j["finished_at"] or time.time())
+    if kind == "metrics":
+        store_metrics(j, pairs)
+    store_backups(j, pairs)
     if kind == "certs":
         store_certs(cid, j, pairs)
     if kind in ("levels", "apply"):
@@ -2984,7 +3014,9 @@ def apply_steps(cid, servers, plan, reboot=True):
     each middleware update, reboot the servers where Linux says it's needed, then start everything once (even after
     a failure), check status and read the levels again."""
     by_key = {host_key(s): s for s in unique_hosts(servers)}
-    steps = space_steps(cid, by_key, plan)
+    backup = backup_step(cid, servers[0]["environment"], reason="pre-patch") if servers else None
+    steps = [backup] if backup else []
+    steps += space_steps(cid, by_key, plan)
     steps += domain_steps(servers, "stop", ignore_failure=True)
     for hk in dict.fromkeys(p["host_key"] for p in plan):
         steps.append({"op": "host.idle", "target": target_of(by_key[hk]), "label": "Check nothing is still running"})
@@ -3205,11 +3237,14 @@ def patching_apply(cid):
         return jsonify(error="Download these first: " + ", ".join(missing)), 409
     if not plan:
         return jsonify(error="Nothing needs applying. Check patch levels again."), 400
-    if any(p["component"] == "os" for p in plan):
-        try:
+    try:
+        if any(p["component"] == "os" for p in plan):
             check_connectors_can(cid, "os")
-        except JobRefused as e:
-            return jsonify(error=str(e)), e.status
+        if backup_step(cid, env):
+            check_connectors_can(cid, "backups")
+    except JobRefused as e:
+        return jsonify(error=str(e) + (" Or turn off backing up volumes before patching." if "0.14" in str(e) else "")
+                       ), e.status
     if db().execute("SELECT 1 FROM jobs WHERE client_id=? AND environment=? AND status IN ('queued','running')",
                     (cid, env)).fetchone():
         return jsonify(error=f"Something is already running or queued for {env}."), 409
@@ -3237,6 +3272,210 @@ def patching_apply(cid):
     audit("apply_queued", cid, job=jid, environment=env, ticket=cr["jira_key"] if cr else None,
           plan=ev.plan_signature(plan))
     return jsonify(job=jid, steps=len(plan), change_request=cr["jira_key"] if cr else None)
+
+
+@app.get("/api/clients/<cid>/patching/preview")
+@need("viewer")
+def patching_preview(cid):
+    """The steps an apply would run now (same body as apply, as query parameters), without queuing anything."""
+    get_client(cid)
+    env = str(request.args.get("environment") or "")
+    servers = env_servers(cid, env)
+    if not servers:
+        return jsonify(error="That environment has no servers."), 404
+    groups, err = groups_for_scope(posture(cid, env)["hosts"], request.args.get("scope") or "all")
+    if err:
+        return jsonify(error=err), 400
+    plan, missing, err = build_apply_plan(cid, env, groups)
+    if err:
+        return jsonify(error=err), 400
+    steps = apply_steps(cid, servers, plan, reboot=request.args.get("reboot") != "false") if plan else []
+    return jsonify(environment=env, missing=missing, steps=[
+        {"op": st["op"], "title": st.get("title") or st.get("label") or st["op"],
+         "host": (st.get("target") or {}).get("host")} for st in steps])
+
+
+# ---------------------------------------------------------------- OCI volume backups (optional, OCI servers only)
+BACKUP_DEFAULTS = {"before_patch": False, "include_block": True, "keep_days": 14}
+BACKUP_TITLE = "Back up boot and block volumes"
+BACKUP_PENDING = ("REQUEST_RECEIVED", "CREATING", "TERMINATING")
+
+
+def backup_settings(cid, env):
+    return dict(BACKUP_DEFAULTS, **((get_setting(cid, "volume_backups", {}) or {}).get(env) or {}))
+
+
+def oci_hosts(cid, env):
+    """The environment's servers that OCI Monitoring has matched to an instance in its compartment: the ones Pegasus
+    can back up (by instance display name, like OCI metrics)."""
+    comp = (oci_settings(cid).get(env) or {}).get("compartment_id")
+    if not comp:
+        return []
+    seen = {r["host"] for r in db().execute("SELECT DISTINCT host FROM metric_latest WHERE client_id=? AND source='oci'",
+                                            (cid,))}
+    return [h for e, h, _ in env_of_hosts(cid) if e == env and h in seen]
+
+
+def backup_step(cid, env, hosts=None, reason="manual"):
+    """The volumes.backup step for an environment, or None. For patching (reason pre-patch) only when before_patch is
+    on and the environment has OCI servers."""
+    st = backup_settings(cid, env)
+    all_hosts = oci_hosts(cid, env)
+    if reason == "pre-patch" and not st["before_patch"]:
+        return None
+    hosts = [h for h in (hosts or all_hosts) if h in all_hosts]
+    if not hosts:
+        return None
+    return {"op": "volumes.backup", "title": BACKUP_TITLE, "label": BACKUP_TITLE, "env": env, "reason": reason,
+            "compartment_id": oci_settings(cid)[env]["compartment_id"], "hosts": hosts,
+            "include_block": bool(st["include_block"]), "keep_days": int(st["keep_days"]), "gate": True}
+
+
+def backup_refresh_step(cid, now):
+    """A read-only volumes.list step for this client's backups OCI is still working on (made in the last two days)."""
+    ids = [r["backup_id"] for r in db().execute(
+        f"SELECT backup_id FROM volume_backups WHERE client_id=? AND state IN ({','.join('?' * len(BACKUP_PENDING))}) "
+        "AND created_at>? ORDER BY created_at DESC LIMIT 100", (cid, *BACKUP_PENDING, now - 2 * 86400))]
+    if not ids:
+        return None
+    return {"op": "volumes.list", "backup_ids": ids, "label": "Read the state of volume backups",
+            "ignore_failure": True, "independent": True}
+
+
+def backup_status(cid, env, error):
+    st = get_setting(cid, "volume_backups_status", {}) or {}
+    st[env] = {"last_error": error, "at": time.time()}
+    put_setting(cid, "volume_backups_status", st)
+
+
+def store_backups(j, pairs):
+    """Keep what volumes.backup and volumes.list steps report (any job: a backup job, a patch run, a metrics round)."""
+    cid, now = j["client_id"], time.time()
+    for st, r in pairs:
+        data = r.get("data") if r and isinstance(r.get("data"), dict) else None
+        if st["op"] == "volumes.list" and data:
+            for b in data.get("backups") or []:
+                if isinstance(b, dict) and b.get("state"):
+                    db().execute("UPDATE volume_backups SET state=?, size_gb=COALESCE(?, size_gb), updated_at=? "
+                                 "WHERE client_id=? AND backup_id=?",
+                                 (str(b["state"])[:20], b.get("size_gb"), now, cid, str(b.get("backup_id"))))
+            continue
+        if st["op"] != "volumes.backup" or not r:
+            continue
+        env = st.get("env") or j["environment"] or ""
+        keep = int(st.get("keep_days") or BACKUP_DEFAULTS["keep_days"])
+        reason = "pre-patch" if st.get("reason") == "pre-patch" or j["kind"] == "apply" else "manual"
+        for b in (data or {}).get("backups") or []:
+            if not isinstance(b, dict) or not b.get("backup_id"):
+                continue
+            made = mon_time(b.get("created_at")) or now
+            db().execute("INSERT INTO volume_backups (client_id, env, host, volume_kind, volume_id, volume_name, "
+                         "backup_id, state, reason, job_id, patch_job_id, size_gb, created_at, expires_at, updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(backup_id) DO UPDATE SET "
+                         "state=excluded.state, updated_at=excluded.updated_at",
+                         (cid, env, str(b.get("host"))[:253], "boot" if b.get("volume_kind") == "boot" else "block",
+                          b.get("volume_id"), str(b.get("volume_name") or "")[:200], str(b["backup_id"])[:255],
+                          str(b.get("state") or "")[:20], reason, j["id"], j["id"] if reason == "pre-patch" else None,
+                          b.get("size_gb"), made, made + keep * 86400, now))
+        for gone in (data or {}).get("deleted") or []:
+            db().execute("UPDATE volume_backups SET state='TERMINATED', updated_at=? WHERE client_id=? AND backup_id=?",
+                         (now, cid, str(gone)))
+        ok = r.get("exit_code") == 0
+        error = None if ok else step_error(r)
+        backup_status(cid, env, error)
+        audit("volume_backups_taken" if ok else "volume_backups_failed", cid, actor="pegasus", environment=env,
+              job=j["id"], reason=reason, backups=len((data or {}).get("backups") or []),
+              deleted=len((data or {}).get("deleted") or []), **({"error": error} if error else {}))
+
+
+def mon_time(v):
+    try:
+        return dt.datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def backup_view(r):
+    return {"id": r["id"], "host": r["host"], "volume_kind": r["volume_kind"], "volume_name": r["volume_name"],
+            "backup_id": r["backup_id"], "state": r["state"], "reason": r["reason"], "job_id": r["job_id"],
+            "patch_job_id": r["patch_job_id"],
+            "size_gb": None if r["size_gb"] is None else (int(r["size_gb"]) if r["size_gb"] == int(r["size_gb"])
+                                                           else r["size_gb"]),
+            "created_at": mon.isoz(r["created_at"]), "expires_at": mon.isoz(r["expires_at"])}
+
+
+def env_or_404(cid, env):
+    if env not in {e for e, _, _ in env_of_hosts(cid)}:
+        abort(404)
+
+
+@app.get("/api/clients/<cid>/environments/<env>/backups")
+@need("viewer")
+def get_backups(cid, env):
+    get_client(cid)
+    env_or_404(cid, env)
+    rs = db().execute("SELECT * FROM volume_backups WHERE client_id=? AND env=? ORDER BY created_at DESC, id DESC "
+                      "LIMIT 50", (cid, env)).fetchall()
+    return jsonify(settings=backup_settings(cid, env), oci_hosts=oci_hosts(cid, env),
+                   last_error=((get_setting(cid, "volume_backups_status", {}) or {}).get(env) or {}).get("last_error"),
+                   backups=[backup_view(r) for r in rs])
+
+
+@app.put("/api/clients/<cid>/environments/<env>/backups/settings")
+@need("operator")
+def put_backup_settings(cid, env):
+    get_client(cid)
+    env_or_404(cid, env)
+    b = request.get_json(silent=True)
+    if not isinstance(b, dict):
+        return jsonify(error="Send before_patch, include_block and keep_days."), 400
+    new = backup_settings(cid, env)
+    for k in ("before_patch", "include_block"):
+        if k in b:
+            if not isinstance(b[k], bool):
+                return jsonify(error=f"{k} must be true or false."), 400
+            new[k] = b[k]
+    if "keep_days" in b:
+        k = b["keep_days"]
+        if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= 90:
+            return jsonify(error="Keep backups for 1 to 90 days."), 400
+        new["keep_days"] = k
+    allst = get_setting(cid, "volume_backups", {}) or {}
+    before = allst.get(env) or dict(BACKUP_DEFAULTS)
+    allst[env] = new
+    put_setting(cid, "volume_backups", allst)
+    audit("volume_backup_settings_changed", cid, environment=env, before=before, after=new)
+    return jsonify(ok=True)
+
+
+@app.post("/api/clients/<cid>/environments/<env>/backups")
+@need("operator")
+def post_backups(cid, env):
+    get_client(cid)
+    env_or_404(cid, env)
+    body = request.get_json(silent=True) or {}
+    hosts = body.get("hosts")
+    all_hosts = oci_hosts(cid, env)
+    if not all_hosts:
+        return jsonify(error="This environment has no OCI servers Pegasus can see. Set its compartment under OCI "
+                             "Monitoring and wait for OCI metrics first."), 400
+    if hosts is not None:
+        if not isinstance(hosts, list) or not hosts or any(h not in all_hosts for h in hosts):
+            return jsonify(error="Choose from the environment's OCI servers: " + ", ".join(all_hosts) + "."), 400
+    cons = capable_connectors(cid, "backups")
+    if not cons:
+        old = capable_connectors(cid, "metrics")
+        return jsonify(error=f"Update the connector to {NEEDS_VERSION['backups']} or newer first." if old
+                       else "No connector is online for this client."), 409
+    able = [c for c in cons if c["oci_sdk"]]
+    if not able:
+        return jsonify(error="OCI SDK not installed on the connector: run install.sh --oci on it."), 409
+    step = backup_step(cid, env, hosts)
+    # the connector tags each backup with the job id (freeform tag pegasus-job)
+    jid = queue_light_job(cid, "backup", f"back up OCI volumes of {env}", [step], able[0]["id"], ttl=QUEUE_TTL,
+                          env=env, created_by=who())
+    audit("volume_backups_queued", cid, job=jid, environment=env, hosts=step["hosts"])
+    return jsonify(job_id=jid)
 
 
 # ---------------------------------------------------------------- ticketing settings (per client)
@@ -3777,6 +4016,907 @@ def expire_access(today=None):
               account=rec["account"] or "", ended=rec["expires_on"], job=jid)
 
 
+# ---------------------------------------------------------------- monitoring: host metrics (monitoring.py has the maths)
+PROCESS_ID = "p_" + uuid.uuid4().hex[:12]       # who holds the monitoring lock when several processes share the data
+MONITOR_KINDS = ("metrics", "oci_test")        # light jobs: no approval or ticket, out of recent jobs, purged after an hour
+# a connector running one of these is busy changing something: monitoring leaves it alone that minute
+CHANGE_KINDS = ("start", "stop", "restart", "clearcache", "apply", "stage", "recover")
+METRICS_PARALLEL = 8
+METRICS_STALE = 5 * 60          # a metrics job still running after this is given up on
+_monitor_state = {"cleanup": 0, "rollup": 0}
+
+
+def monitor_hosts(cid):
+    """Every server of the client once (by address), with the environments it belongs to."""
+    hosts = {}
+    for s in db().execute("SELECT * FROM servers WHERE client_id=? ORDER BY environment COLLATE NOCASE, id", (cid,)):
+        s = row(s)
+        h = hosts.setdefault(host_key(s), dict(s, envs=[]))
+        if s["environment"] not in h["envs"]:
+            h["envs"].append(s["environment"])
+    return list(hosts.values())
+
+
+def capable_connectors(cid, feature="metrics", online=True):
+    cons = db().execute("SELECT * FROM connectors WHERE client_id=? AND revoked=0 ORDER BY created_at", (cid,)).fetchall()
+    now = time.time()
+    return [c for c in cons if not is_newer(NEEDS_VERSION[feature], c["version"] or "0")
+            and (not online or (c["last_seen"] and now - c["last_seen"] < ONLINE_WINDOW))]
+
+
+def connector_busy(con_id):
+    return bool(db().execute(
+        f"SELECT 1 FROM jobs WHERE connector_id=? AND status='running' AND (kind IN ({','.join('?' * len(CHANGE_KINDS))}) "
+        "OR kind LIKE 'access.%')", (con_id, *CHANGE_KINDS)).fetchone())
+
+
+def queue_light_job(cid, kind, title, steps, con_id, ttl, env=None, meta=None, parallel=1, created_by=None):
+    """A job for one connector without the change-job checks (approval, tickets, one job per environment). Used for
+    monitoring reads that run every minute and for log reads."""
+    jid = "j_" + uuid.uuid4().hex[:16]
+    now = time.time()
+    params = {"steps": steps, "stop_on_failure": False}
+    if parallel > 1 and len(steps) > 1:
+        params.update(steps=[dict(st, phase=kind, lane=(st.get("target") or {}).get("ip") or
+                                  (st.get("target") or {}).get("host") or f"#{i}") for i, st in enumerate(steps)],
+                      parallel=min(parallel, len(steps)))
+    db().execute("INSERT INTO jobs (id, client_id, environment, title, params, status, created_by, created_at, "
+                 "expires_at, kind, meta, for_connector) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (jid, cid, env, title, json.dumps(params), "queued", created_by or "Pegasus (monitoring)", now,
+                  now + ttl, kind, json.dumps(meta or {}), con_id))
+    return jid
+
+
+def metrics_steps(cid, hosts):
+    return [{"op": "metrics.host", "target": target_of(h), "label": f"Metrics of {h['host'] or h['ip']}",
+             "ignore_failure": True, "independent": True} for h in hosts]
+
+
+def queue_metrics(cid, now=None):
+    """One metrics round for the client, if a capable connector is online and free. Nothing is queued up behind a
+    round still in progress: that minute is simply skipped."""
+    now = now or time.time()
+    hosts = monitor_hosts(cid)
+    if not hosts:
+        return None
+    for j in db().execute("SELECT id, status, claimed_at, created_at FROM jobs WHERE client_id=? AND kind='metrics' "
+                          "AND status IN ('queued','running')", (cid,)).fetchall():
+        if j["status"] == "running" and now - (j["claimed_at"] or j["created_at"]) > METRICS_STALE:
+            db().execute("UPDATE jobs SET status='failed', finished_at=?, note='metrics round took too long' "
+                         "WHERE id=? AND status='running'", (now, j["id"]))
+            continue
+        return None
+    cons = [c for c in capable_connectors(cid) if not connector_busy(c["id"])]
+    if not cons:
+        return None
+    steps = metrics_steps(cid, hosts)
+    oci = oci_steps(cid)
+    if oci:          # OCI needs a connector new enough and with the SDK; host metrics go ahead either way
+        able = [c for c in cons if oci_able(c)]
+        cons = able or cons
+        if able:
+            steps += oci
+    refresh = backup_refresh_step(cid, now)
+    if refresh and oci_able(cons[0]) and not is_newer(NEEDS_VERSION["backups"], cons[0]["version"] or "0"):
+        steps.append(refresh)
+    return queue_light_job(cid, "metrics", "collect host metrics", steps, cons[0]["id"], ttl=max(2 * MONITOR_EVERY, 60),
+                           parallel=METRICS_PARALLEL)
+
+
+# ---------------------------------------------------------------- monitoring: OCI Monitoring API, per environment
+OCI_OCID = re.compile(r"^ocid1\.(compartment|tenancy)\.oc\d+\.[A-Za-z0-9\-]*\.[A-Za-z0-9]{1,100}$")
+OCI_TEST_WAIT = float(os.environ.get("PEGASUS_OCI_TEST_WAIT", "30"))
+OCI_SEVERITY = {"CRITICAL": "critical", "ERROR": "critical", "WARNING": "warning", "INFO": "warning"}
+
+
+def oci_able(con):
+    return bool(con["oci_sdk"]) and not is_newer(NEEDS_VERSION["oci"], con["version"] or "0")
+
+
+def oci_settings(cid):
+    """{env: {"compartment_id", "ok", "detail", "checked"}} for environments with OCI Monitoring set up."""
+    return get_setting(cid, "oci_monitoring", {}) or {}
+
+
+def oci_compartments(cid):
+    """{compartment id: [envs]} for the client's environments that still exist."""
+    envs = {e for e, _, _ in env_of_hosts(cid)}
+    out = {}
+    for env, v in sorted(oci_settings(cid).items()):
+        if env in envs and v.get("compartment_id"):
+            out.setdefault(v["compartment_id"], []).append(env)
+    return out
+
+
+def oci_steps(cid):
+    steps = []
+    for comp, envs in oci_compartments(cid).items():
+        steps += [{"op": "metrics.oci", "compartment_id": comp, "label": f"OCI metrics for {', '.join(envs)}",
+                   "ignore_failure": True, "independent": True},
+                  {"op": "alarms.oci", "compartment_id": comp, "label": f"OCI alarms for {', '.join(envs)}",
+                   "ignore_failure": True, "independent": True}]
+    return steps
+
+
+def oci_status(cid, comp, ok, detail):
+    st = oci_settings(cid)
+    changed = False
+    for env, v in st.items():
+        if v.get("compartment_id") == comp:
+            v.update(ok=ok, detail=str(detail or "")[:300], checked=time.time())
+            changed = True
+    if changed:
+        put_setting(cid, "oci_monitoring", st)
+
+
+def step_error(r):
+    d = r.get("data") if r and isinstance(r.get("data"), dict) else {}
+    if d.get("error"):
+        return d["error"]
+    tail = [l for l in str((r or {}).get("output") or "").splitlines() if l.strip()]
+    return tail[-1][:300] if tail else "The connector didn't answer."
+
+
+def same_host(display, host):
+    a, b = str(display or "").strip().lower(), str(host or "").strip().lower()
+    return bool(a and b) and (a == b or a.split(".")[0] == b.split(".")[0])
+
+
+def oci_values(cid, pairs):
+    """{inventory host: [(metric, mount, value)]} from this round's metrics.oci results. OCI names instances by their
+    display name, matched to the inventory's host names (case-insensitive, domain ignored) in the compartment's
+    environments."""
+    comps = oci_compartments(cid)
+    hosts_by_env = {}
+    for env, host, _ in env_of_hosts(cid):
+        hosts_by_env.setdefault(env, []).append(host)
+    out = {}
+    for st, r in pairs:
+        if st["op"] != "metrics.oci":
+            continue
+        comp = st.get("compartment_id")
+        if not r or r.get("exit_code") != 0 or not isinstance(r.get("data"), dict):
+            oci_status(cid, comp, False, step_error(r))
+            continue
+        found = r["data"].get("hosts") or {}
+        oci_status(cid, comp, True, f"Read {r['data'].get('series', 0)} metrics")
+        candidates = [h for env in comps.get(comp, []) for h in hosts_by_env.get(env, [])]
+        for display, data in found.items():
+            if not isinstance(data, dict):
+                continue
+            for h in candidates:
+                if same_host(display, h):
+                    out[h] = mon.host_values({k: data.get(k) for k in ("cpu", "mem", "load1", "io", "net")})
+    return out
+
+
+def store_oci_alarms(cid, pairs, now):
+    """FIRING OCI alarms become alarms with source "oci"; ones that stopped firing clear."""
+    comps = oci_compartments(cid)
+    events = []
+    for st, r in pairs:
+        if st["op"] != "alarms.oci":
+            continue
+        comp = st.get("compartment_id")
+        if not r or r.get("exit_code") != 0 or not isinstance(r.get("data"), dict):
+            continue
+        env = (comps.get(comp) or [None])[0]
+        firing = set()
+        for a in r["data"].get("alarms") or []:
+            if not isinstance(a, dict) or not a.get("id"):
+                continue
+            key = f"oci|{comp}|{a['id']}"
+            firing.add(key)
+            ev, aid = mon.upsert_alarm(db(), cid, key, now, severity=OCI_SEVERITY.get(str(a.get("severity")).upper(),
+                                                                                       "warning"),
+                                       title=str(a.get("name") or "OCI alarm")[:200], env=env, host=None,
+                                       metric="oci", source="oci", ext_id=str(a["id"])[:255])
+            if ev in ("opened", "escalated"):
+                events.append((ev, aid))
+        for row_ in db().execute("SELECT id, dedupe FROM alarms WHERE client_id=? AND source='oci' AND state='open' "
+                                 "AND dedupe LIKE ?", (cid, f"oci|{comp}|%")).fetchall():
+            if row_["dedupe"] not in firing:
+                mon.clear_alarm(db(), row_["id"], now)
+    return events
+
+
+@app.put("/api/clients/<cid>/environments/<env>/oci")
+@need("operator")
+def put_env_oci(cid, env):
+    get_client(cid)
+    if env not in {e for e, _, _ in env_of_hosts(cid)}:
+        return jsonify(error="That environment has no servers."), 404
+    comp = str((request.get_json(silent=True) or {}).get("compartment_id") or "").strip()
+    if comp and not OCI_OCID.match(comp):
+        return jsonify(error="Enter the compartment's OCID (ocid1.compartment.oc1..…), from the OCI Console."), 400
+    st = oci_settings(cid)
+    before = (st.get(env) or {}).get("compartment_id") or ""
+    if comp:
+        st[env] = {"compartment_id": comp, "ok": None, "detail": "", "checked": None} if comp != before else st[env]
+    else:
+        st.pop(env, None)
+    put_setting(cid, "oci_monitoring", st)
+    audit("oci_monitoring_changed", cid, environment=env, compartment=comp or "removed", before=before or "none")
+    return jsonify(ok=True)
+
+
+@app.post("/api/clients/<cid>/environments/<env>/oci/test")
+@need("operator")
+def test_env_oci(cid, env):
+    get_client(cid)
+    comp = (oci_settings(cid).get(env) or {}).get("compartment_id")
+    if not comp:
+        return jsonify(error="Set the environment's compartment OCID first."), 400
+    cons = capable_connectors(cid, "oci")
+    if not cons:
+        old = capable_connectors(cid, "metrics")
+        return jsonify(ok=False, detail=f"Update the connector to {NEEDS_VERSION['oci']} or newer first." if old or
+                       db().execute("SELECT 1 FROM connectors WHERE client_id=? AND revoked=0", (cid,)).fetchone()
+                       else "No connector is online for this client.")
+    able = [c for c in cons if c["oci_sdk"]]
+    if not able:
+        return jsonify(ok=False, detail="OCI SDK not installed on the connector: run install.sh --oci on it.")
+    jid = queue_light_job(cid, "oci_test", f"test OCI Monitoring access for {env}",
+                          [{"op": "metrics.oci", "compartment_id": comp, "label": f"Test OCI access for {env}"}],
+                          able[0]["id"], ttl=OCI_TEST_WAIT + 5, created_by=who())
+    deadline = time.time() + OCI_TEST_WAIT
+    while time.time() < deadline:
+        j = db().execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+        if j["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.25)
+    else:
+        db().execute("UPDATE jobs SET status='expired', finished_at=?, note='test timed out' WHERE id=? AND "
+                     "status IN ('queued','running')", (time.time(), jid))
+        return jsonify(ok=False, detail=f"The connector didn't answer within {OCI_TEST_WAIT:.0f} seconds.")
+    (st, r), = step_results(j)
+    ok = bool(r and r.get("exit_code") == 0)
+    detail = f"Read {(r.get('data') or {}).get('series', 0)} metrics" if ok else step_error(r)
+    oci_status(cid, comp, ok, detail)
+    audit("oci_monitoring_tested", cid, environment=env, ok=ok, detail=detail)
+    return jsonify(ok=ok, detail=detail)
+
+
+@app.get("/api/clients/<cid>/monitoring/source")
+@need("viewer")
+def monitoring_source(cid):
+    get_client(cid)
+    cons = []
+    for c in db().execute("SELECT * FROM connectors WHERE client_id=? AND revoked=0 ORDER BY created_at", (cid,)):
+        behind = [f for f in ("metrics", "oci", "logs", "net") if f in NEEDS_VERSION and
+                  is_newer(NEEDS_VERSION[f], c["version"] or "0")]
+        cons.append({"id": c["id"], "name": c["name"], "version": c["version"], "version_ok": "metrics" not in behind,
+                     "update_for": behind, "oci_sdk": bool(c["oci_sdk"]), "last_sample": mon.isoz(c["last_sample"]),
+                     "online": bool(c["last_seen"] and time.time() - c["last_seen"] < ONLINE_WINDOW)})
+    st = oci_settings(cid)
+    envs = [{"env": e, "oci_compartment": (st.get(e) or {}).get("compartment_id"), "oci_ok": (st.get(e) or {}).get("ok"),
+             "oci_detail": (st.get(e) or {}).get("detail") or None}
+            for e in dict.fromkeys(e for e, _, _ in env_of_hosts(cid))]
+    return jsonify(connectors=cons, envs=envs, needs_version=NEEDS_VERSION["metrics"])
+
+
+def store_metrics(j, pairs):
+    """Samples from a finished metrics round: SSH values per host, OCI's values where it has them."""
+    cid = j["client_id"]
+    t = j["finished_at"] or j["claimed_at"] or time.time()
+    ssh, oci = {}, oci_values(cid, pairs)
+    for st, r in pairs:
+        if not r or not isinstance(r.get("data"), dict):
+            continue
+        if st["op"] == "metrics.host" and r.get("exit_code") == 0:
+            host = (st.get("target") or {}).get("host") or r["data"].get("host")
+            if host:
+                ssh[host] = mon.host_values(r["data"])
+    by_host = mon.merge_sources(ssh, oci)
+    n = mon.store_samples(db(), cid, by_host, t)
+    if n and j["connector_id"]:
+        db().execute("UPDATE connectors SET last_sample=? WHERE id=?", (t, j["connector_id"]))
+    envs = {}
+    for env, host, _ in env_of_hosts(cid):
+        envs.setdefault(host, env)
+    rules = mon.get_rules(db(), cid)
+    events = mon.evaluate(db(), cid, by_host, envs, rules["rules"], t, rules["overrides"])
+    events += store_oci_alarms(cid, pairs, t)
+    notify_alarms(cid, events)
+    kick_alarm_tickets(cid)
+    return n
+
+
+def purge_monitor_jobs(now=None):
+    """Monitoring rounds are only needed until they're stored: drop them (and their output) after an hour."""
+    now = now or time.time()
+    kinds = ",".join("?" * len(MONITOR_KINDS))
+    old = (*MONITOR_KINDS, now - 3600)
+    db().execute(f"DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE kind IN ({kinds}) AND finalized=1 "
+                 f"AND created_at<?)", old)
+    db().execute(f"DELETE FROM jobs WHERE kind IN ({kinds}) AND finalized=1 AND created_at<?", old)
+    # log text isn't kept longer than a day
+    db().execute("DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE kind='logs' AND created_at<?)",
+                 (now - LOG_KEEP,))
+
+
+def monitor_tick(now=None, force=False):
+    """One minute of monitoring: queue a metrics round per client, roll up, and once an hour clean up. Only the
+    process holding the lock does it; returns False when another process has it."""
+    now = now or time.time()
+    if not mon.take_lock(db(), "monitoring", PROCESS_ID, max(MONITOR_EVERY, 30) * 3, now):
+        return False
+    expire_stale()
+    for c in db().execute("SELECT id FROM clients").fetchall():
+        try:
+            queue_metrics(c["id"], now)
+        except Exception as e:                       # one client's problem never stops the others
+            app.logger.warning("metrics round for %s not queued: %s", c["id"], e)
+    for c in db().execute("SELECT id FROM clients").fetchall():
+        kick_alarm_tickets(c["id"])                  # retries tickets that failed, in the background
+    mon.rollup(db(), now, since=_monitor_state["rollup"] or None)
+    _monitor_state["rollup"] = now
+    if force or now - _monitor_state["cleanup"] > 3600:
+        _monitor_state["cleanup"] = now
+        mon.cleanup(db(), now)
+        purge_monitor_jobs(now)
+        for c in db().execute("SELECT id FROM clients").fetchall():
+            try:
+                backfill_history(c["id"])
+                refresh_uptime(c["id"], now)
+            except Exception as e:
+                app.logger.warning("uptime for %s not refreshed: %s", c["id"], e)
+    return True
+
+
+def monitoring_loop():
+    time.sleep(5)
+    while True:
+        try:
+            with app.app_context():
+                monitor_tick()
+        except Exception as e:                       # keep monitoring even if one round fails
+            app.logger.warning("monitoring round failed: %s", e)
+        time.sleep(MONITOR_EVERY)
+
+
+def env_of_hosts(cid):
+    """[(env, host name, tier)] for every server of the client, once per environment."""
+    seen, out = set(), []
+    for s in db().execute("SELECT environment, tier, host, ip FROM servers WHERE client_id=? "
+                          "ORDER BY environment COLLATE NOCASE, id", (cid,)):
+        name = s["host"] or s["ip"]
+        if (s["environment"], name) not in seen:
+            seen.add((s["environment"], name))
+            out.append((s["environment"], name, s["tier"] or ""))
+    return out
+
+
+def open_alarm_counts(cid):
+    return {r["host"]: r["n"] for r in db().execute(
+        "SELECT host, COUNT(*) n FROM alarms WHERE client_id=? AND state='open' GROUP BY host", (cid,))}
+
+
+def alarm_recipients(cid):
+    """The client's own operators and admins; for a client without its own users, Astute's."""
+    rs = db().execute("SELECT email FROM users WHERE client_id=? AND disabled=0 AND role IN ('operator','admin')",
+                      (cid,)).fetchall()
+    if not rs:
+        rs = db().execute("SELECT email FROM users WHERE client_id IS NULL AND disabled=0 AND role IN "
+                          "('operator','admin')").fetchall()
+    return [r["email"] for r in rs][:20]
+
+
+def notify_alarms(cid, events):
+    """Email each alarm that opened (or went from warning to critical), if email is set up. Sent in the background
+    so a slow SMTP server never holds up the connector."""
+    if not events or not mail_ready():
+        return
+    client = db().execute("SELECT name FROM clients WHERE id=?", (cid,)).fetchone()
+    name = client["name"] if client else cid
+    alarms = [(ev, db().execute("SELECT * FROM alarms WHERE id=?", (aid,)).fetchone()) for ev, aid in events]
+    lines = [f"* [{a['severity'].upper()}] {a['title']} on {a['host'] or 'OCI'} ({a['env'] or '-'})"
+             + (", now critical" if ev == "escalated" else "") + f", since {mon.isoz(a['first_seen'])}"
+             for ev, a in alarms if a]
+    crit = any(a and a["severity"] == "critical" for _, a in alarms)
+    subject = f"[Pegasus] {'CRITICAL' if crit else 'Warning'}: {len(lines)} alarm{'s' if len(lines) != 1 else ''} " \
+              f"for {name}"
+    text = (f"Pegasus raised {'this alarm' if len(lines) == 1 else 'these alarms'} for {name}:\n\n" + "\n".join(lines)
+            + f"\n\nSee and acknowledge them in Pegasus: {PUBLIC_URL or ''}/next/\n\nPegasus, by Astute\n")
+    cfg, pw, to = mail_cfg(), box().open(get_setting("_global", "mail_password", "")), alarm_recipients(cid)
+
+    def deliver():
+        for addr in to:
+            try:
+                mailer.send(cfg, pw, addr, subject, text)
+            except Exception as e:                   # one bad address doesn't stop the rest
+                app.logger.warning("alarm email to %s failed: %s", addr, e)
+    threading.Thread(target=deliver, daemon=True).start()
+
+
+# ---------------------------------------------------------------- tickets for alarms (Jira or ServiceNow)
+# One ticket per alarm, raised when an alarm is open at a severity the client chose and tickets are on. Going from
+# warning to critical and clearing add comments to the same ticket. Ticketing problems never hold up alarms: they are
+# kept on the alarm (ticket_error) and retried on a later round, waiting longer after each failure.
+ALARM_TICKETS_BACKGROUND = True
+_ticket_locks = {}
+
+
+def ticket_connected(cid, system):
+    """True when this client has the system set up (URL, project and token): enough to raise a ticket."""
+    if system not in TICKETING:
+        return False
+    cfg = ticket_cfg(cid, system)
+    if not cfg.get("url") or (system == "jira" and not cfg.get("project")):
+        return False
+    try:
+        ticket_client_of(system, cfg, box().open(get_setting(cid, f"{system}_token", "")))
+        return True
+    except Exception:
+        return False
+
+
+def ticketing_status(cid, system=None):
+    system = system if system in TICKETING else ticketing(cid)
+    cfg = ticket_cfg(cid, system)
+    return {"system": system, "connected": ticket_connected(cid, system),
+            "project": (cfg.get("project") or None) if system == "jira" else None}
+
+
+def alarm_link(a):
+    q = f"?host={quote_url(a['host'])}" if a["host"] else (f"?env={quote_url(a['env'])}" if a["env"] else "")
+    return f"{PUBLIC_URL or ''}/next/#/monitoring{q}"
+
+
+def quote_url(v):
+    from urllib.parse import quote
+    return quote(str(v), safe="")
+
+
+def num_text(v):
+    v = round(float(v), 1)
+    return str(int(v)) if v == int(v) else str(v)
+
+
+def alarm_ticket_text(a, client_name):
+    where = f" on {a['host']}" if a["host"] else ""
+    env = f" ({a['env']})" if a["env"] else ""
+    summary = f"[Pegasus] {a['title']}{where}{env}"
+    unit = "%" if a["metric"] in mon.PERCENT else ""
+    metric = mon.LABELS.get(a["metric"], a["metric"] or "OCI alarm") + (f" {a['mount']}" if a["mount"] else "")
+    lines = [f"Pegasus raised a {a['severity']} alarm for {client_name}.", "",
+             f"Metric: {metric if a['source'] != 'oci' else 'OCI Monitoring alarm'}"]
+    if a["value"] is not None:
+        lines.append(f"Value: {num_text(a['value'])}{unit}")
+    if a["threshold"] is not None:
+        lines.append(f"Threshold: {num_text(a['threshold'])}{unit} ({a['severity']})")
+    lines += [f"Host: {a['host'] or '-'}", f"Environment: {a['env'] or '-'}", f"First seen: {mon.isoz(a['first_seen'])}"]
+    if a["state"] == "cleared":
+        lines.append(f"Cleared: {mon.isoz(a['cleared_at'])}")
+    lines += ["", f"See it in Pegasus: {alarm_link(a)}", "", "Raised automatically by Pegasus, by Astute."]
+    return summary, "\n".join(lines)
+
+
+def alarm_ticket_client(cid, system):
+    return ticket_client_of(system, ticket_cfg(cid, system), box().open(get_setting(cid, f"{system}_token", "")))
+
+
+def raise_alarm_ticket(cid, a, system, actor="pegasus"):
+    """Create the ticket for one alarm (already claimed). Returns the ticket {key, url}; raises on failure (after
+    recording the error and when to try again)."""
+    client = db().execute("SELECT name FROM clients WHERE id=?", (cid,)).fetchone()
+    summary, text = alarm_ticket_text(a, client["name"] if client else cid)
+    try:
+        tc = alarm_ticket_client(cid, system)
+        key = tc.create_alarm(summary, text, a["severity"])
+        url = tc.incident_url(key) if hasattr(tc, "incident_url") else tc.browse(key)
+    except Exception as e:
+        ticket_failed(cid, a, f"Couldn't raise the {TICKETING[system][0]} ticket: {e}", actor)
+        raise
+    db().execute("UPDATE alarms SET ticket_system=?, ticket_key=?, ticket_url=?, ticket_error=NULL, ticket_sev=?, "
+                 "ticket_cleared=?, ticket_tries=0, ticket_next=NULL, ticket_busy=NULL WHERE id=?",
+                 (system, key, url, a["severity"], 1 if a["state"] == "cleared" else 0, a["id"]))
+    audit("alarm_ticket_created", cid, actor=actor, alarm=a["id"], ticket=key, system=system, title=a["title"],
+          severity=a["severity"])
+    return {"key": key, "url": url}
+
+
+def ticket_failed(cid, a, error, actor="pegasus"):
+    tries = (a["ticket_tries"] or 0) + 1
+    db().execute("UPDATE alarms SET ticket_error=?, ticket_tries=?, ticket_next=?, ticket_busy=NULL WHERE id=?",
+                 (error[:500], tries, time.time() + mon.ticket_backoff(tries), a["id"]))
+    if error[:500] != (a["ticket_error"] or ""):        # the same error again isn't news
+        audit("alarm_ticket_failed", cid, actor=actor, alarm=a["id"], ticket=a["ticket_key"] or "", error=error[:500])
+
+
+def comment_alarm_ticket(cid, a, text, done_sql):
+    try:
+        alarm_ticket_client(cid, a["ticket_system"]).alarm_comment(a["ticket_key"], text)
+    except Exception as e:
+        ticket_failed(cid, a, f"Couldn't update {a['ticket_key']}: {e}")
+        return False
+    db().execute(f"UPDATE alarms SET {done_sql}, ticket_error=NULL, ticket_tries=0, ticket_next=NULL, ticket_busy=NULL "
+                 "WHERE id=?", (a["id"],))
+    audit("alarm_ticket_updated", cid, actor="pegasus", alarm=a["id"], ticket=a["ticket_key"], note=text.split(".")[0])
+    return True
+
+
+def claim_alarm(aid, now):
+    return db().execute("UPDATE alarms SET ticket_busy=? WHERE id=? AND (ticket_busy IS NULL OR ticket_busy<?)",
+                        (now + 120, aid, now)).rowcount == 1
+
+
+def sync_alarm_tickets(cid, now=None):
+    """Raise, escalate and close out alarm tickets for one client. Returns how many tickets it touched."""
+    now = now or time.time()
+    settings = mon.get_rules(db(), cid)["tickets"]
+    system = settings.get("system") or ticketing(cid)
+    sevs = settings["severities"] if settings["enabled"] else []
+    marks = ",".join("?" * len(sevs)) or "''"
+    rows = db().execute(
+        "SELECT * FROM alarms WHERE client_id=? AND (ticket_next IS NULL OR ticket_next<=?) AND "
+        f"((ticket_key IS NULL AND state='open' AND severity IN ({marks})) OR (ticket_key IS NOT NULL AND "
+        "((state='open' AND severity='critical' AND ticket_sev='warning') OR (state='cleared' AND ticket_cleared=0)))) "
+        "ORDER BY id LIMIT 50", (cid, now, *sevs)).fetchall()
+    done = 0
+    for a in rows:
+        if not claim_alarm(a["id"], now):
+            continue                                    # another round is on it
+        a = db().execute("SELECT * FROM alarms WHERE id=?", (a["id"],)).fetchone()
+        try:
+            if not a["ticket_key"]:
+                if not ticket_connected(cid, system):
+                    ticket_failed(cid, a, f"{TICKETING[system][0]} isn't connected for this client any more.")
+                    continue
+                raise_alarm_ticket(cid, a, system)
+            elif a["state"] == "cleared":
+                comment_alarm_ticket(cid, a, f"Cleared. Pegasus saw the alarm clear at {mon.isoz(a['cleared_at'])}"
+                                     + (f" (last value {num_text(a['value'])}%)." if a["value"] is not None and
+                                        a["metric"] in mon.PERCENT else "."), "ticket_cleared=1")
+            else:
+                unit = "%" if a["metric"] in mon.PERCENT else ""
+                comment_alarm_ticket(cid, a, "Escalated to critical. " + a["title"]
+                                     + (f", threshold {num_text(a['threshold'])}{unit}" if a["threshold"] is not None else "")
+                                     + f", at {mon.isoz(a['last_seen'])}.", "ticket_sev='critical'")
+            done += 1
+        except Exception as e:                          # recorded on the alarm already; never stop the others
+            app.logger.warning("alarm ticket for alarm %s: %s", a["id"], e)
+        finally:
+            db().execute("UPDATE alarms SET ticket_busy=NULL WHERE id=?", (a["id"],))
+    return done
+
+
+def kick_alarm_tickets(cid):
+    """Run sync_alarm_tickets for a client in the background (one at a time per client), so a slow ticketing system
+    never holds up alarms or the connector."""
+    def work():
+        lock = _ticket_locks.setdefault(cid, threading.Lock())
+        if not lock.acquire(blocking=False):
+            return
+        try:
+            with app.app_context():
+                sync_alarm_tickets(cid)
+        except Exception as e:
+            app.logger.warning("alarm tickets for %s: %s", cid, e)
+        finally:
+            lock.release()
+    if not ALARM_TICKETS_BACKGROUND:
+        return work()
+    threading.Thread(target=work, daemon=True).start()
+
+
+@app.post("/api/clients/<cid>/alarms/<int:aid>/ticket")
+@need("operator")
+def alarm_ticket_now(cid, aid):
+    get_client(cid)
+    a = db().execute("SELECT * FROM alarms WHERE id=? AND client_id=?", (aid, cid)).fetchone()
+    if not a:
+        return jsonify(error="No such alarm."), 404
+    if a["ticket_key"]:
+        return jsonify(error=f"This alarm already has a ticket ({a['ticket_key']}).",
+                       ticket={"key": a["ticket_key"], "url": a["ticket_url"]}), 409
+    settings = mon.get_rules(db(), cid)["tickets"]
+    system = settings.get("system") or ticketing(cid)
+    if not ticket_connected(cid, system):
+        return jsonify(error="Connect Jira or ServiceNow first"), 400
+    now = time.time()
+    if not claim_alarm(aid, now):
+        return jsonify(error="A ticket is being raised for this alarm right now. Try again in a minute."), 409
+    try:
+        a = db().execute("SELECT * FROM alarms WHERE id=?", (aid,)).fetchone()
+        ticket = raise_alarm_ticket(cid, a, system, actor=actor_label())
+    except Exception:
+        a = db().execute("SELECT ticket_error FROM alarms WHERE id=?", (aid,)).fetchone()
+        return jsonify(error=a["ticket_error"] or "Couldn't raise the ticket."), 502
+    finally:
+        db().execute("UPDATE alarms SET ticket_busy=NULL WHERE id=?", (aid,))
+    return jsonify(ticket=ticket)
+
+
+@app.get("/api/clients/<cid>/alarms")
+@need("viewer")
+def get_alarms(cid):
+    get_client(cid)
+    state = request.args.get("state") or "open"
+    if state not in ("open", "all"):
+        return jsonify(error="state must be open or all."), 400
+    if state == "open":
+        rs = db().execute("SELECT * FROM alarms WHERE client_id=? AND state='open' ORDER BY "
+                          "CASE severity WHEN 'critical' THEN 0 ELSE 1 END, first_seen DESC", (cid,)).fetchall()
+    else:
+        rs = db().execute("SELECT * FROM alarms WHERE client_id=? ORDER BY CASE state WHEN 'open' THEN 0 ELSE 1 END, "
+                          "last_seen DESC LIMIT 500", (cid,)).fetchall()
+    return jsonify(alarms=[mon.alarm_view(r) for r in rs])
+
+
+@app.post("/api/clients/<cid>/alarms/<int:aid>/ack")
+@need("operator")
+def ack_alarm(cid, aid):
+    get_client(cid)
+    a = db().execute("SELECT * FROM alarms WHERE id=? AND client_id=?", (aid, cid)).fetchone()
+    if not a:
+        return jsonify(error="No such alarm."), 404
+    if not a["acked_at"]:
+        db().execute("UPDATE alarms SET acked_by=?, acked_at=? WHERE id=?", (actor_label(), time.time(), aid))
+        audit("alarm_acknowledged", cid, alarm=aid, title=a["title"], host=a["host"] or "", severity=a["severity"])
+    return jsonify(ok=True)
+
+
+def alarm_rules_view(cid):
+    out = mon.get_rules(db(), cid)
+    out["tickets"] = dict(out["tickets"], system=out["tickets"].get("system") or ticketing(cid))
+    out["ticketing"] = ticketing_status(cid, out["tickets"]["system"])
+    return out
+
+
+@app.get("/api/clients/<cid>/alarm-rules")
+@need("viewer")
+def get_alarm_rules(cid):
+    get_client(cid)
+    return jsonify(alarm_rules_view(cid))
+
+
+@app.put("/api/clients/<cid>/alarm-rules")
+@need("operator")
+def put_alarm_rules(cid):
+    get_client(cid)
+    body = request.get_json(silent=True)
+    try:
+        clean = mon.clean_rules(body)
+        if "overrides" in body:
+            clean["overrides"] = mon.clean_overrides(body["overrides"], {e for e, _, _ in env_of_hosts(cid)})
+        if "tickets" in body:
+            clean["tickets"] = mon.clean_tickets(body["tickets"], [s_ for s_ in TICKETING if ticket_connected(cid, s_)],
+                                                 ticketing(cid))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+    before = mon.get_rules(db(), cid)
+    mon.put_rules(db(), cid, clean, actor_label())
+    after = mon.get_rules(db(), cid)
+    audit("alarm_rules_changed", cid, before=before, after=after)
+    kick_alarm_tickets(cid)
+    return jsonify(alarm_rules_view(cid))
+
+
+@app.get("/api/clients/<cid>/usage")
+@need("viewer")
+def get_usage(cid):
+    get_client(cid)
+    lv = mon.latest(db(), cid)
+    counts = open_alarm_counts(cid)
+    return jsonify(hosts=[mon.usage_entry(env, host, lv.get(host), counts.get(host, 0))
+                          for env, host, _ in env_of_hosts(cid)])
+
+
+@app.get("/api/clients/<cid>/metrics")
+@need("viewer")
+def get_metrics(cid):
+    get_client(cid)
+    host, metric = str(request.args.get("host") or ""), str(request.args.get("metric") or "")
+    rng, mount = str(request.args.get("range") or "6h"), str(request.args.get("mount") or "")
+    if metric not in mon.METRICS:
+        return jsonify(error="metric must be one of " + ", ".join(mon.METRICS) + "."), 400
+    if rng not in mon.RANGES:
+        return jsonify(error="range must be 1h, 6h, 24h, 7d or 30d."), 400
+    if host not in {h for _, h, _ in env_of_hosts(cid)}:
+        return jsonify(error="That host isn't in this client's inventory."), 404
+    if metric == "disk":
+        have = mon.mounts(db(), cid, host)
+        if mount and mount not in have:
+            return jsonify(error=f"No disk samples for {mount} on {host}."), 404
+        mount = mount or ("/u01" if "/u01" in have else (have[0] if have else "/u01"))
+    else:
+        mount = ""
+    step, points = mon.series(db(), cid, host, mon.METRICS[metric], rng, mount)
+    out = {"host": host, "metric": metric, "range": rng, "step_seconds": step, "points": points}
+    if metric == "disk":
+        out["mount"] = mount
+    return jsonify(out)
+
+
+# ---------------------------------------------------------------- monitoring: uptime (from domain status history)
+UPTIME_MAX_DAYS = 90
+
+
+def history_from(j, pairs, at):
+    """Domain states this job saw, into domain_history (only changes are kept). A stop Pegasus did is planned; a start
+    that failed leaves the domain down, unplanned."""
+    for st, r in pairs:
+        op = str(st.get("op", ""))
+        if not r or not op.startswith("domain.") or op == "domain.clearcache":
+            continue
+        t = st.get("target") or {}
+        env = st.get("environment") or j["environment"]
+        if r.get("exit_code") is None:
+            state = "unreachable"
+        else:
+            state = domain_state(t.get("role"), op, r.get("output"), r.get("exit_code"))
+            if op == "domain.start" and state == "unknown":
+                state = "stopped"
+        mon.record_history(db(), j["client_id"], env, t.get("ip") or t.get("host"), t.get("role"), t.get("domain"),
+                           state, at, j["id"], deliberate=(op == "domain.stop"))
+
+
+def backfill_history(cid):
+    """Once per client: replay the status history already in finished jobs into domain_history."""
+    if get_setting(cid, "history_backfilled"):
+        return 0
+    n = 0
+    # only what came before the history recorded live since this version started
+    first = db().execute("SELECT MIN(at) t FROM domain_history WHERE client_id=?", (cid,)).fetchone()["t"] or time.time()
+    for j in db().execute("SELECT * FROM jobs WHERE client_id=? AND finished_at IS NOT NULL AND finished_at<? AND "
+                          "status NOT IN ('queued','running') AND params LIKE '%\"domain.%' ORDER BY finished_at",
+                          (cid, first)).fetchall():
+        history_from(j, step_results(j), j["finished_at"])
+        n += 1
+    put_setting(cid, "history_backfilled", True)
+    return n
+
+
+def env_domains(cid):
+    """{env: {"tier", "keys": [(host_key, role, domain)], "hosts": {host_key: host name}}}"""
+    out = {}
+    for s in db().execute("SELECT * FROM servers WHERE client_id=? ORDER BY environment COLLATE NOCASE, id", (cid,)):
+        e = out.setdefault(s["environment"], {"tier": "", "keys": [], "hosts": {}})
+        e["tier"] = e["tier"] or s["tier"] or ""
+        hk = s["ip"] or s["host"]
+        e["keys"].append((hk, s["role"], s["domain"]))
+        e["hosts"][hk] = s["host"] or hk
+    return out
+
+
+def env_uptime(cid, days, now=None):
+    now = now or time.time()
+    start = mon.midnight(now) - (days - 1) * 86400
+    sla = mon.get_rules(db(), cid)["sla"]
+    today = mon.day_of(now)
+    out = []
+    for env, e in env_domains(cid).items():
+        tier = "prod" if is_prd(e["tier"]) else "nonprod"
+        u = mon.uptime(db(), cid, env, e["keys"], start, now, e["hosts"])
+        mon.store_daily(db(), cid, env, u["days"], now, today)
+        out.append({"env": env, "tier": tier, "sla": sla[tier], "uptime_pct": u["uptime_pct"],
+                    "days": [{"date": d["date"], "uptime_pct": d["uptime_pct"]} for d in u["days"]],
+                    "incidents": u["incidents"]})
+    return out
+
+
+def refresh_uptime(cid, now=None):
+    env_uptime(cid, 2, now)
+
+
+@app.get("/api/clients/<cid>/uptime")
+@need("viewer")
+def get_uptime(cid):
+    get_client(cid)
+    try:
+        days = int(request.args.get("days") or 30)
+    except ValueError:
+        days = 0
+    if not 1 <= days <= UPTIME_MAX_DAYS:
+        return jsonify(error=f"days must be between 1 and {UPTIME_MAX_DAYS}."), 400
+    backfill_history(cid)
+    return jsonify(envs=env_uptime(cid, days))
+
+
+# ---------------------------------------------------------------- monitoring: PeopleSoft logs (operator only)
+LOG_KINDS = {"appsrv": ("app", "Application server log"), "tuxlog": ("app", "Tuxedo log (application server)"),
+             "prcs": ("prcs", "Process scheduler log"), "web": ("web", "Web server log (PIA_weblogic.log)"),
+             "webout": ("web", "Web server output (PIA_stdout.log)")}
+LOG_KEEP = 86400
+
+
+def env_logs(cid, env):
+    """[(id, label, server row)] the environment offers. With one domain per role the id is the log kind (appsrv);
+    with several, kind:host:domain, and the label names the server."""
+    servers = env_servers(cid, env)
+    out = []
+    for kind, (role, label) in LOG_KINDS.items():
+        rows = [s for s in servers if s["role"] == role and s["domain"]]
+        for s in rows:
+            if len(rows) == 1:
+                out.append((kind, label, s))
+            else:
+                out.append((f"{kind}:{s['host'] or s['ip']}:{s['domain']}", f"{label}, {s['host'] or s['ip']} "
+                                                                             f"{s['domain']}", s))
+    return out
+
+
+@app.get("/api/clients/<cid>/environments/<env>/logs")
+@need("viewer")
+def list_logs(cid, env):
+    get_client(cid)
+    if not env_servers(cid, env):
+        return jsonify(error="That environment has no servers."), 404
+    return jsonify(logs=[{"id": i, "label": label, "host": s["host"] or s["ip"], "domain": s["domain"]}
+                         for i, label, s in env_logs(cid, env)])
+
+
+@app.post("/api/clients/<cid>/environments/<env>/logs")
+@need("viewer")
+def read_log(cid, env):
+    get_client(cid)
+    body = request.get_json(silent=True) or {}
+    if not env_servers(cid, env):
+        return jsonify(error="That environment has no servers."), 404
+    want = str(body.get("log") or "")
+    found = [(i, label, s) for i, label, s in env_logs(cid, env) if i == want]
+    if not found:
+        return jsonify(error="That log isn't offered for this environment."), 400
+    try:
+        lines = int(body.get("lines") or 200)
+    except (TypeError, ValueError):
+        return jsonify(error="lines must be a number."), 400
+    lines = max(1, min(lines, 1000))
+    _, label, s = found[0]
+    cons = capable_connectors(cid, "logs")
+    if not cons:
+        if db().execute("SELECT 1 FROM connectors WHERE client_id=? AND revoked=0", (cid,)).fetchone():
+            return jsonify(error=f"Reading logs needs connector {NEEDS_VERSION['logs']} or newer, online. "
+                                 "Update the connector first."), 409
+        return jsonify(error="This client has no connector yet."), 409
+    step = {"op": "logs.read", "target": target_of(s), "log": want.split(":", 1)[0], "lines": lines,
+            "label": f"{label} ({lines} lines)"}
+    jid = queue_light_job(cid, "logs", f"read {label.lower()} {env}", [step], cons[0]["id"], ttl=QUEUE_TTL,
+                          meta={"environment": env}, created_by=who())
+    audit("log_read", cid, environment=env, log=want, host=s["host"] or s["ip"], lines=lines, job=jid)
+    return jsonify(job_id=jid)
+
+
+# ---------------------------------------------------------------- monitoring: monthly usage report
+REPORT_COLUMNS = ["env", "host", "cpu_avg", "cpu_max", "mem_avg", "mem_max", "disk_max_pct", "uptime_pct",
+                  "disk_read_bps_avg", "disk_write_bps_avg", "net_in_bps_avg", "net_out_bps_avg"]
+
+
+@app.get("/api/clients/<cid>/usage-report")
+@need("viewer")
+def usage_report(cid):
+    c = get_client(cid)
+    now = time.time()
+    month = str(request.args.get("month") or mon.day_of(now)[:7])
+    try:
+        start, end = mon.month_bounds(month)
+    except ValueError:
+        return jsonify(error="month must look like 2026-11."), 400
+    if start > now:
+        return jsonify(error="That month hasn't started yet."), 400
+    mon.rollup(db(), now)                      # today's numbers up to the minute
+    usage = mon.month_usage(db(), cid, start, end)
+    backfill_history(cid)
+    ups = {}
+    for env, e in env_domains(cid).items():
+        u = mon.uptime(db(), cid, env, e["keys"], start, min(end, now), e["hosts"])
+        mon.store_daily(db(), cid, env, u["days"], now, mon.day_of(now))
+        ups[env] = u["uptime_pct"]
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(REPORT_COLUMNS)
+    for env, host, _ in env_of_hosts(cid):
+        h = usage.get(host, {})
+        w.writerow([env, host] + ["" if h.get(k) is None else h[k] for k in REPORT_COLUMNS[2:7]]
+                   + ["" if ups.get(env) is None else ups[env]]
+                   + ["" if h.get(k) is None else h[k] for k in REPORT_COLUMNS[8:]])
+    audit("usage_report_downloaded", cid, month=month)
+    name = re.sub(r"[^A-Za-z0-9]+", "-", c["name"]).strip("-").lower() or cid
+    return buf.getvalue(), 200, {"Content-Type": "text/csv; charset=utf-8",
+                                 "Content-Disposition": f'attachment; filename="pegasus-usage-{name}-{month}.csv"'}
+
+
 # ---------------------------------------------------------------- connector API (called by connectors only)
 def denied(why):
     g.auth_error = why
@@ -3942,6 +5082,9 @@ def connector_heartbeat():
     up = body.get("update") if isinstance(body.get("update"), dict) else None
     can = 1 if body.get("can_update") else 0 if "can_update" in body else None
     db().execute("UPDATE connectors SET can_update=COALESCE(?, can_update) WHERE id=?", (can, con["id"]))
+    caps = body.get("capabilities") if isinstance(body.get("capabilities"), dict) else {}
+    if "oci_sdk" in caps:
+        db().execute("UPDATE connectors SET oci_sdk=? WHERE id=?", (1 if caps["oci_sdk"] else 0, con["id"]))
     if up and up.get("state") in UPDATE_STATES:
         state, version = up["state"], str(up.get("version") or "")[:20]
         detail = re.sub(r"[^\x20-\x7e]", "", str(up.get("detail") or ""))[:300]
@@ -4126,7 +5269,8 @@ def claim(con):
     c = db()
     now = time.time()
     j = c.execute("SELECT * FROM jobs WHERE client_id=? AND status='queued' AND expires_at>=? "
-                  "ORDER BY created_at LIMIT 1", (con["client_id"], now)).fetchone()
+                  "AND (for_connector IS NULL OR for_connector=?) ORDER BY created_at LIMIT 1",
+                  (con["client_id"], now, con["id"])).fetchone()
     if not j:
         return None
     r = c.execute("UPDATE jobs SET status='running', connector_id=?, claimed_at=? WHERE id=? AND status='queued'",
@@ -4209,6 +5353,28 @@ def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
+# The redesigned UI (control-plane/frontend, built with `npm run build` into static/next/). Served beside the current
+# page until it covers everything; its routes live after the # so only index.html and its assets are served here.
+NEXT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "next")
+
+
+@app.get("/next")
+def next_redirect():
+    return "", 308, {"Location": "/next/"}
+
+
+@app.get("/next/")
+@app.get("/next/<path:path>")
+def next_ui(path="index.html"):
+    if not os.path.isfile(os.path.join(NEXT_DIR, "index.html")):
+        return ("The new UI isn't built yet: run `npm install && npm run build` in control-plane/frontend.", 404,
+                {"Content-Type": "text/plain; charset=utf-8"})
+    resp = send_from_directory(NEXT_DIR, path)
+    if path == "index.html":
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 def main():
     init_db()
     signing_key()
@@ -4226,6 +5392,9 @@ def main():
         print(f"Checking every domain's status every {STATUS_EVERY // 60} minutes (PEGASUS_STATUS_EVERY=0 turns it off)")
     threading.Thread(target=schedule_loop, daemon=True).start()
     threading.Thread(target=advisory_loop, daemon=True).start()
+    if MONITOR_EVERY:
+        threading.Thread(target=monitoring_loop, daemon=True).start()
+        print(f"Collecting host metrics every {MONITOR_EVERY} seconds (PEGASUS_MONITOR_EVERY=0 turns it off)")
     try:
         from waitress import serve
     except ImportError:

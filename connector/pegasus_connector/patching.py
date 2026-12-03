@@ -17,6 +17,9 @@ Operations
   os.update      yum update (all available updates), detached on the server, and report whether a reboot is needed
   host.reboot    reboot only if Linux says it's needed, then wait until the server is back
   tls.check      the certificates listed addresses serve, and when they expire (read-only; certs.py)
+  metrics.host   CPU, memory, load and disk use of a server (read-only; monitoring.py)
+  metrics.oci / alarms.oci   a compartment's metrics and firing alarms from OCI Monitoring (read-only)
+  logs.read      the last lines of a whitelisted PeopleSoft log under PS_CFG_HOME (read-only)
 """
 import base64
 import hashlib
@@ -29,7 +32,7 @@ from pathlib import Path
 
 import paramiko
 
-from . import certs, discovery, oracle
+from . import backups, certs, discovery, monitoring, oracle
 from .operations import SAFE_ABS_PATH, SAFE_NAME, OperationError, check_target
 
 SAFE_FILE = re.compile(r"^[A-Za-z0-9_.+\-]{1,200}$")
@@ -42,7 +45,7 @@ PROTECTED_DIRS = {"/", "/u01", "/u01/app", "/u01/app/oracle", "/u01/app/oracle/p
                   "/usr", "/var", "/opt", "/tmp", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys"}
 HANDLED = ("catalog", "patch.download", "patch.stage", "patch.apply", "host.idle", "space.check",
            "access.check", "access.add", "access.remove", "discover", "hostkey.trust",
-           "os.check", "os.download", "os.update", "host.reboot", "tls.check")
+           "os.check", "os.download", "os.update", "host.reboot", "tls.check") + monitoring.HANDLED + backups.HANDLED
 
 
 def q(v):
@@ -100,6 +103,10 @@ def validate(op, step, ssh_user):
         return discovery.validate(op, step)
     if op == "tls.check":
         return certs.validate(step)
+    if op in monitoring.HANDLED:
+        return monitoring.validate(op, step, ssh_user)
+    if op in backups.HANDLED:
+        return backups.validate(op, step, ssh_user)
     if op == "patch.download":
         keys = [patch_key(k) for k in step.get("keys") or []]
         if not keys or len(keys) > 20:
@@ -202,6 +209,10 @@ def run(op, c, ctx, out):
         return discovery.run(op, c, ctx, out)
     if op == "tls.check":
         return certs.run(c, out)
+    if op in monitoring.HANDLED:
+        return monitoring.run(op, c, ctx, out)
+    if op in backups.HANDLED:
+        return backups.run(op, c, ctx, out)
     if op == "patch.download":
         return download(c, ctx, out)
     if op == "patch.stage":

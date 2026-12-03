@@ -133,10 +133,17 @@ OPERATIONS = {
     "os.update": "Run yum update on a server (all available updates, with sudo)",
     "host.reboot": "Reboot a server, only if Linux reports a reboot is needed, and wait for it to come back",
     "tls.check": "Read the SSL certificates listed addresses serve and when they expire (read-only)",
+    "metrics.host": "Read a server's CPU, memory, load and disk use from /proc and df (read-only)",
+    "metrics.oci": "Read a compartment's instance metrics from the OCI Monitoring API (read-only)",
+    "alarms.oci": "List a compartment's OCI alarms that are firing (read-only)",
+    "logs.read": "Read the last lines of one PeopleSoft log from a fixed list, under PS_CFG_HOME (read-only)",
+    "volumes.backup": "Back up servers' OCI boot and block volumes, and delete Pegasus's own backups past retention",
+    "volumes.list": "Read the state of OCI volume backups Pegasus made (read-only)",
 }
 # allowed when local policy is read_only: nothing here changes a server
 READ_ONLY_OPERATIONS = {"ping", "domain.status", "levels", "catalog", "host.idle", "access.check", "discover",
-                        "os.check", "space.check", "tls.check"}
+                        "os.check", "space.check", "tls.check", "metrics.host",
+                        "metrics.oci", "alarms.oci", "logs.read", "volumes.list"}
 
 
 class OperationError(Exception):

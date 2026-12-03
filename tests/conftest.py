@@ -94,3 +94,18 @@ def drain(e):
     while e["agent"].poll_once(wait=0.5):
         n += 1
     return n
+
+
+def person(e, role, client_id=None):
+    """A signed-in session for a new account with this role (staff unless client_id is given)."""
+    import uuid
+    email = f"{role}-{uuid.uuid4().hex[:8]}@example.com"
+    body = {"email": email, "name": f"Test {role}", "role": role}
+    if client_id:
+        body["client_id"] = client_id
+    r = e["admin"].post(e["url"] + "/api/users", json=body)
+    assert r.ok, r.text
+    temp = r.json()["temporary_password"]
+    s, _, _ = sign_in(e["url"], email, temp)
+    assert s.post(e["url"] + "/api/password", json={"current": temp, "new": "quiet harbour lantern 58"}).ok
+    return s

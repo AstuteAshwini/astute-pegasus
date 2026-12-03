@@ -223,6 +223,33 @@ class ServiceNow:
         self._ids[key] = rec.get("sys_id")
         return key
 
+    def create_alarm(self, summary, description, severity):
+        """An incident for a monitoring alarm (critical: impact and urgency 2, warning: 3)."""
+        level = "2" if severity == "critical" else "3"
+        fields = {"short_description": summary[:160], "description": wiki_to_text(description), "impact": level,
+                  "urgency": level, "category": "software"}
+        if self.cfg.get("assignment_group"):
+            fields["assignment_group"] = self._group_id(self.cfg["assignment_group"])
+        rec = self.call("POST", "table/incident", fields) or {}
+        key = rec.get("number")
+        if not key:
+            raise ServiceNowError("ServiceNow didn't return an incident number.")
+        self._ids["incident:" + key] = rec.get("sys_id")
+        return key
+
+    def alarm_comment(self, key, text):
+        sys_id = self._ids.get("incident:" + key)
+        if not sys_id:
+            rows = self.call("GET", "table/incident", params={"sysparm_query": f"number={key}", "sysparm_limit": 1,
+                                                              "sysparm_fields": "sys_id"}) or []
+            if not rows:
+                raise ServiceNowError(f"ServiceNow has no incident {key}.")
+            sys_id = rows[0]["sys_id"]
+        self.call("PATCH", f"table/incident/{sys_id}", {"work_notes": wiki_to_text(text)})
+
+    def incident_url(self, key):
+        return f"{self.base}/incident.do?sysparm_query=number%3D{quote(key)}"
+
     def issue(self, key):
         rows = self.call("GET", "table/change_request", params={
             "sysparm_query": f"number={key}", "sysparm_display_value": "all", "sysparm_limit": 1,
