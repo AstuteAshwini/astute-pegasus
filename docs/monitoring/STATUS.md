@@ -18,6 +18,8 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Phase checklist
 
+- [ ] R. Retire the old interface: `/` → `/next/`, old page at `/classic/` (backend done) · new app: invite links, add customer, CSV inventory (frontend)
+
 - [ ] P1. Google sign-in lands in the new app (contract: P1)
   - [x] backend (00f5a4b) · [x] frontend (bc6ba57)
 - [ ] P2. Per-environment alarm overrides and Jira/ServiceNow tickets for alarms (contract: P2)

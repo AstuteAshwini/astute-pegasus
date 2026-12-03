@@ -303,3 +303,22 @@ Notes (backend, 2026-12-02):
   answers as apply ("Check patch levels first.").
 - If `before_patch` is on and a connector is older than 0.14.0, apply answers 409 asking to update it or turn the
   setting off.
+
+---
+
+# Added 2026-12-03: retiring the old interface
+
+`/` now redirects (302) to `/next/`, keeping the query string, and invite and password-reset links are
+`/next/?invite=<token>`. The old page stays at `/classic/` for a short transition, linked from nowhere. The new app
+must cover the three things only the old page did. All three endpoints already exist; read `app.py` for exact fields.
+
+1. **Invite and password-reset links.** On load, if the URL has `?invite=<token>`:
+   `GET /api/invite?token=<token>` → `{"email", "name"}` (or an error: link expired or used). Show "Welcome, <name>.
+   Choose a password for <email>." with password and confirm fields (12 characters or more, must match).
+   `POST /api/invite` with `{"token", "password"}`. On success, remove `invite` from the address bar and continue to
+   the normal sign-in (email prefilled), which then leads into authenticator setup as today.
+2. **Add a customer** (admins). `POST /api/clients` with the fields `app.py` expects (name, short code and so on) →
+   the new client; select it afterwards.
+3. **Replace a customer's servers from CSV** (admins). `PUT /api/clients/<cid>/inventory` with `{"csv": "<text>"}`
+   replaces the client's whole inventory. Show the CSV format the old page showed, a clear warning that it replaces
+   everything, and the server's validation errors line by line.
