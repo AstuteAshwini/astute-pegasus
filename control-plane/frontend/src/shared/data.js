@@ -1,6 +1,6 @@
 // Sample data for the Pegasus design directions. Everything here is illustrative: the story
-// follows the 29 Oct 2026 weekly review (Parker HCM DEV patched under PSADMIN-872, approved by
-// Gopinath), but CVE numbers, hosts and metrics are made up. Swap client names before any
+// follows the 29 Oct 2026 weekly review (Demo University HCM DEV patched under PSADMIN-872, approved by
+// Alex), but CVE numbers, hosts and metrics are made up. Swap client names before any
 // external showing.
 
 export const NOW_LABEL = "Thu, Oct 29 · 7:12 PM";
@@ -9,19 +9,19 @@ export const TIMEZONES = [
   { id: "America/New_York", label: "Eastern (EDT · UTC−4)", note: "Pegasus server default" },
   { id: "America/Chicago", label: "Central (CDT · UTC−5)" },
   { id: "America/Denver", label: "Mountain (MDT · UTC−6)" },
-  { id: "America/Los_Angeles", label: "Pacific (PDT · UTC−7)", note: "Parker data centre" },
+  { id: "America/Los_Angeles", label: "Pacific (PDT · UTC−7)", note: "Demo University data centre" },
   { id: "UTC", label: "UTC" },
   { id: "Asia/Kolkata", label: "India (IST · UTC+5:30)" },
 ];
 
-export const me = { name: "Arvind Rajan", first: "Arvind", initials: "AR", role: "Admin", org: "Astute" };
+export const me = { name: "Jordan Patel", first: "Jordan", initials: "AR", role: "Admin", org: "Astute" };
 
 // ── Fleet ────────────────────────────────────────────────────────────────────
 const env = (id, name, tier, state, behind, maxCvss, hosts, extra = {}) => ({ id, name, tier, state, behind, maxCvss, hosts, ...extra });
 
 export const clients = [
   {
-    id: "parker", name: "Parker", code: "PKR", cloud: "OCI", region: "us-ashburn-1", tz: "America/New_York",
+    id: "parker", name: "Demo University", code: "PKR", cloud: "OCI", region: "us-ashburn-1", tz: "America/New_York",
     connector: { id: "pkr-conn-01", version: "2.4.1", status: "online", lastSeen: "12s ago", certDays: 61 },
     ticketing: "Jira · PSADMIN", cadence: "Monthly + quarterly CPU", people: 6,
     envs: [
@@ -81,7 +81,7 @@ export const fleetStats = {
 
 // Domain layout of the environment being patched tonight (Web → App, Process Scheduler alongside).
 export const focusEnv = {
-  client: "Parker", name: "HCM DEV", ptools: "8.62.08", os: "Oracle Linux 8.10", cloud: "OCI · us-ashburn-1",
+  client: "Demo University", name: "HCM DEV", ptools: "8.62.08", os: "Oracle Linux 8.10", cloud: "OCI · us-ashburn-1",
   domains: [
     { kind: "web", label: "Web server", host: "pkhdevweb01", domain: "peoplesoft", tech: "WebLogic 14.1.2.0", state: "running", port: "8000" },
     { kind: "app", label: "Application server", host: "pkhdevapp01", domain: "HCMDEV", tech: "Tuxedo 22.1.0.0.0", state: "running", port: "9033" },
@@ -164,11 +164,11 @@ export const severity = (s) => (s >= 9 ? "critical" : s >= 7 ? "high" : s >= 4 ?
 
 // ── The change tonight ───────────────────────────────────────────────────────
 export const changeRequest = {
-  key: "PSADMIN-872", system: "Jira", url: "#", client: "Parker", env: "HCM DEV",
-  title: "Patch Parker HCM DEV: Oracle Linux, WebLogic, JDK, Tuxedo (Oct 2026 CPU)",
-  raisedBy: "Ashwini C.", raisedAt: "3:22 PM", approver: "Gopinath S.", approvedAt: "3:31 PM",
+  key: "PSADMIN-872", system: "Jira", url: "#", client: "Demo University", env: "HCM DEV",
+  title: "Patch Demo University HCM DEV: Oracle Linux, WebLogic, JDK, Tuxedo (Oct 2026 CPU)",
+  raisedBy: "Casey B.", raisedAt: "3:22 PM", approver: "Alex M.", approvedAt: "3:31 PM",
   window: { start: "12:00 AM", end: "7:00 AM", day: "Fri, Oct 30", tz: "EDT" },
-  operator: "Safi", status: "approved", startsIn: "4h 48m",
+  operator: "Taylor Kim", status: "approved", startsIn: "4h 48m",
   plan: ["os", "weblogic", "jdk", "tuxedo"],
 };
 
@@ -206,36 +206,36 @@ export const applyLog = [
 const plan = (fn) => Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, h) => (fn(d, h) ? 1 : 0)));
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const schedules = [
-  { env: "Parker · HCM DEV", rule: "Weekdays 7 AM–7 PM, weekends off", grid: plan((d, h) => d < 5 && h >= 7 && h < 19), saved: "61%", next: "Stops 7:00 PM tonight · skipped for PSADMIN-872", override: true },
-  { env: "Parker · CS DEV", rule: "Off on Thursdays and Fridays", grid: plan((d) => d !== 3 && d !== 4), saved: "29%", next: "Starts Sat 12:00 AM" },
+  { env: "Demo University · HCM DEV", rule: "Weekdays 7 AM–7 PM, weekends off", grid: plan((d, h) => d < 5 && h >= 7 && h < 19), saved: "61%", next: "Stops 7:00 PM tonight · skipped for PSADMIN-872", override: true },
+  { env: "Demo University · CS DEV", rule: "Off on Thursdays and Fridays", grid: plan((d) => d !== 3 && d !== 4), saved: "29%", next: "Starts Sat 12:00 AM" },
   { env: "Northwind · CS TST", rule: "Stop every night 8 PM, start 6 AM", grid: plan((d, h) => h >= 6 && h < 20), saved: "42%", next: "Starts Fri 6:00 AM" },
-  { env: "Parker · HCM TST", rule: "Always on", grid: plan(() => true), saved: "0%", next: "No schedule" },
+  { env: "Demo University · HCM TST", rule: "Always on", grid: plan(() => true), saved: "0%", next: "No schedule" },
 ];
 
 // ── SSH access ───────────────────────────────────────────────────────────────
 export const accessRequests = [
-  { id: "ar-31", action: "add", person: "Mohammed Jiyash", keyType: "ed25519", fp: "SHA256:Qe4p…8hVx", env: "Parker · HCM TST", hosts: 3, osUser: "psadm2", requestedBy: "Ashwini C.", when: "2h ago", ticket: "PSADMIN-874", status: "waiting" },
-  { id: "ar-30", action: "remove", person: "Former contractor (j.doe)", keyType: "rsa 4096", fp: "SHA256:1bZr…Kq0M", env: "Parker · all", hosts: 17, osUser: "psadm2", requestedBy: "Gopinath S.", when: "yesterday", ticket: "PSADMIN-869", status: "approved" },
+  { id: "ar-31", action: "add", person: "Sam Lee", keyType: "ed25519", fp: "SHA256:Qe4p…8hVx", env: "Demo University · HCM TST", hosts: 3, osUser: "psadm2", requestedBy: "Casey B.", when: "2h ago", ticket: "PSADMIN-874", status: "waiting" },
+  { id: "ar-30", action: "remove", person: "Former contractor (j.doe)", keyType: "rsa 4096", fp: "SHA256:1bZr…Kq0M", env: "Demo University · all", hosts: 17, osUser: "psadm2", requestedBy: "Alex M.", when: "yesterday", ticket: "PSADMIN-869", status: "approved" },
 ];
 export const sshKeys = [
-  { person: "Gopinath Samraj", type: "ed25519", fp: "SHA256:q8Jt…3fXc", scope: "Parker · HCM DEV, TST", hosts: 6, osUser: "psadm2", added: "Oct 14", approvedBy: "Rujul J." },
-  { person: "Safi", type: "ed25519", fp: "SHA256:Lm2c…a9Wd", scope: "Parker · HCM DEV", hosts: 3, osUser: "psadm2", added: "Oct 28", approvedBy: "Gopinath S." },
-  { person: "Rajes", type: "rsa 4096", fp: "SHA256:Zt7y…P0eQ", scope: "Parker · HCM DEV", hosts: 3, osUser: "psadm2", added: "Oct 28", approvedBy: "Gopinath S." },
-  { person: "Ashwini Chandrashekaraiah", type: "ed25519", fp: "SHA256:cR5u…T2nB", scope: "All clients", hosts: 41, osUser: "opc", added: "Sep 02", approvedBy: "Arvind R." },
+  { person: "Alex Morgan", type: "ed25519", fp: "SHA256:q8Jt…3fXc", scope: "Demo University · HCM DEV, TST", hosts: 6, osUser: "psadm2", added: "Oct 14", approvedBy: "Jamie F." },
+  { person: "Taylor Kim", type: "ed25519", fp: "SHA256:Lm2c…a9Wd", scope: "Demo University · HCM DEV", hosts: 3, osUser: "psadm2", added: "Oct 28", approvedBy: "Alex M." },
+  { person: "Riley Chen", type: "rsa 4096", fp: "SHA256:Zt7y…P0eQ", scope: "Demo University · HCM DEV", hosts: 3, osUser: "psadm2", added: "Oct 28", approvedBy: "Alex M." },
+  { person: "Casey Brooks", type: "ed25519", fp: "SHA256:cR5u…T2nB", scope: "All clients", hosts: 41, osUser: "opc", added: "Sep 02", approvedBy: "Jordan P." },
 ];
 
 // ── People ───────────────────────────────────────────────────────────────────
 export const people = [
-  { name: "Ashwini Chandrashekaraiah", initials: "AC", email: "ashwini@beastute.com", role: "Admin", scope: "All clients", mfa: true, last: "2 min ago", status: "Active" },
-  { name: "Gopinath Samraj", initials: "GS", email: "gopinath@beastute.com", role: "Admin", scope: "All clients", mfa: true, last: "12 min ago", status: "Active" },
-  { name: "Safi", initials: "SF", email: "safi@parker.example", role: "Operator", scope: "Parker", mfa: true, last: "Yesterday", status: "Active" },
-  { name: "Rajes", initials: "RJ", email: "rajes@parker.example", role: "Operator", scope: "Parker", mfa: true, last: "Yesterday", status: "Active" },
-  { name: "Kanchan Singh", initials: "KS", email: "kanchan@beastute.com", role: "Operator", scope: "All clients", mfa: true, last: "Oct 27", status: "Active" },
+  { name: "Casey Brooks", initials: "AC", email: "ashwini@beastute.com", role: "Admin", scope: "All clients", mfa: true, last: "2 min ago", status: "Active" },
+  { name: "Alex Morgan", initials: "GS", email: "gopinath@beastute.com", role: "Admin", scope: "All clients", mfa: true, last: "12 min ago", status: "Active" },
+  { name: "Taylor Kim", initials: "SF", email: "safi@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Yesterday", status: "Active" },
+  { name: "Riley Chen", initials: "RJ", email: "rajes@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Yesterday", status: "Active" },
+  { name: "Morgan Singh", initials: "KS", email: "kanchan@beastute.com", role: "Operator", scope: "All clients", mfa: true, last: "Oct 27", status: "Active" },
   { name: "Rujul Jadav Prakash", initials: "RP", email: "rujul@beastute.com", role: "Viewer", scope: "All clients", mfa: true, last: "1h ago", status: "Active" },
   { name: "Balamurugan Manickaraj", initials: "BM", email: "bala@beastute.com", role: "Viewer", scope: "All clients", mfa: false, last: "never", pending: true, status: "Temporary password" },
   { name: "Northwind DBA (shared)", initials: "ND", email: "dba@northwind.example", role: "Viewer", scope: "Northwind College", mfa: false, last: "never", status: "MFA not set up" },
-  { name: "Parker night operator", initials: "PN", email: "nightops@parker.example", role: "Operator", scope: "Parker", mfa: true, last: "Oct 26", status: "Locked" },
-  { name: "j.doe (former contractor)", initials: "JD", email: "j.doe@parker.example", role: "Operator", scope: "Parker", mfa: true, last: "Sep 30", status: "Disabled" },
+  { name: "Demo night operator", initials: "PN", email: "nightops@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Oct 26", status: "Locked" },
+  { name: "j.doe (former contractor)", initials: "JD", email: "j.doe@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Sep 30", status: "Disabled" },
 ];
 export const roles = [
   { role: "Viewer", can: "See clients, environments, patch posture, jobs and activity. Change nothing." },
@@ -245,16 +245,16 @@ export const roles = [
 
 // ── Audit ────────────────────────────────────────────────────────────────────
 export const audit = [
-  { t: "3:31 PM", actor: "Gopinath S.", kind: "human", what: "approved PSADMIN-872 in Jira", detail: "Pegasus unlocked Apply for Parker HCM DEV", tag: "Change" },
-  { t: "3:22 PM", actor: "Ashwini C.", kind: "human", what: "raised PSADMIN-872", detail: "Oracle Linux, WebLogic, JDK, Tuxedo · window Fri 12:00–7:00 AM EDT", tag: "Change" },
-  { t: "3:05 PM", actor: "Pegasus Agent", kind: "agent", what: "drafted a patch plan for Parker HCM DEV", detail: "4 components, highest CVSS 9.8, boot + block volume backups added", tag: "Agent" },
-  { t: "2:52 PM", actor: "Ashwini C.", kind: "human", what: "added Gopinath S. as Operator for Parker", detail: "Temporary password and sign-in link emailed", tag: "People" },
-  { t: "2:40 PM", actor: "Ashwini C.", kind: "human", what: "requested SSH key for Mohammed Jiyash", detail: "Parker HCM TST · waiting for a second approver · PSADMIN-874", tag: "Access" },
-  { t: "12:10 PM", actor: "Safi", kind: "human", what: "signed in", detail: "Password + authenticator code", tag: "Sign-in" },
-  { t: "12:08 PM", actor: "Safi", kind: "human", what: "set up an authenticator app", detail: "Microsoft Authenticator · 10 recovery codes issued", tag: "Sign-in" },
-  { t: "12:06 PM", actor: "Safi", kind: "human", what: "changed the temporary password", detail: "First sign-in", tag: "Sign-in" },
-  { t: "9:00 AM", actor: "Schedule", kind: "system", what: "kept Parker CS DEV stopped", detail: "Weekly plan: off Thursdays and Fridays", tag: "Schedule" },
-  { t: "7:00 AM", actor: "Schedule", kind: "system", what: "started Parker HCM DEV", detail: "Weekly plan: weekdays 7 AM–7 PM", tag: "Schedule" },
+  { t: "3:31 PM", actor: "Alex M.", kind: "human", what: "approved PSADMIN-872 in Jira", detail: "Pegasus unlocked Apply for Demo University HCM DEV", tag: "Change" },
+  { t: "3:22 PM", actor: "Casey B.", kind: "human", what: "raised PSADMIN-872", detail: "Oracle Linux, WebLogic, JDK, Tuxedo · window Fri 12:00–7:00 AM EDT", tag: "Change" },
+  { t: "3:05 PM", actor: "Pegasus Agent", kind: "agent", what: "drafted a patch plan for Demo University HCM DEV", detail: "4 components, highest CVSS 9.8, boot + block volume backups added", tag: "Agent" },
+  { t: "2:52 PM", actor: "Casey B.", kind: "human", what: "added Alex M. as Operator for Demo University", detail: "Temporary password and sign-in link emailed", tag: "People" },
+  { t: "2:40 PM", actor: "Casey B.", kind: "human", what: "requested SSH key for Sam Lee", detail: "Demo University HCM TST · waiting for a second approver · PSADMIN-874", tag: "Access" },
+  { t: "12:10 PM", actor: "Taylor Kim", kind: "human", what: "signed in", detail: "Password + authenticator code", tag: "Sign-in" },
+  { t: "12:08 PM", actor: "Taylor Kim", kind: "human", what: "set up an authenticator app", detail: "Microsoft Authenticator · 10 recovery codes issued", tag: "Sign-in" },
+  { t: "12:06 PM", actor: "Taylor Kim", kind: "human", what: "changed the temporary password", detail: "First sign-in", tag: "Sign-in" },
+  { t: "9:00 AM", actor: "Schedule", kind: "system", what: "kept Demo University CS DEV stopped", detail: "Weekly plan: off Thursdays and Fridays", tag: "Schedule" },
+  { t: "7:00 AM", actor: "Schedule", kind: "system", what: "started Demo University HCM DEV", detail: "Weekly plan: weekdays 7 AM–7 PM", tag: "Schedule" },
   { t: "6:58 AM", actor: "pkr-conn-01", kind: "system", what: "renewed its certificate", detail: "New Ed25519 key · valid 90 days", tag: "Connector" },
 ];
 
@@ -273,16 +273,16 @@ export function series(seed, n = 48, base = 40, amp = 18, drift = 0) {
   });
 }
 export const hosts = [
-  { host: "pkhprdapp01", env: "Parker · HCM PRD", role: "App server", cpu: series(11, 48, 62, 20, 0.5), mem: series(12, 48, 71, 8), disk: 64, alarm: "critical" },
-  { host: "pkhprdweb01", env: "Parker · HCM PRD", role: "Web server", cpu: series(13, 48, 38, 16), mem: series(14, 48, 58, 6), disk: 41 },
-  { host: "pkhdevapp01", env: "Parker · HCM DEV", role: "App server", cpu: series(15, 48, 22, 12), mem: series(16, 48, 49, 6), disk: 87, alarm: "warning" },
-  { host: "pkhdevweb01", env: "Parker · HCM DEV", role: "Web server", cpu: series(17, 48, 18, 10), mem: series(18, 48, 44, 6), disk: 52 },
+  { host: "pkhprdapp01", env: "Demo University · HCM PRD", role: "App server", cpu: series(11, 48, 62, 20, 0.5), mem: series(12, 48, 71, 8), disk: 64, alarm: "critical" },
+  { host: "pkhprdweb01", env: "Demo University · HCM PRD", role: "Web server", cpu: series(13, 48, 38, 16), mem: series(14, 48, 58, 6), disk: 41 },
+  { host: "pkhdevapp01", env: "Demo University · HCM DEV", role: "App server", cpu: series(15, 48, 22, 12), mem: series(16, 48, 49, 6), disk: 87, alarm: "warning" },
+  { host: "pkhdevweb01", env: "Demo University · HCM DEV", role: "Web server", cpu: series(17, 48, 18, 10), mem: series(18, 48, 44, 6), disk: 52 },
   { host: "nwcprdapp01", env: "Northwind · CS PRD", role: "App server", cpu: series(19, 48, 45, 18), mem: series(20, 48, 63, 7), disk: 58 },
   { host: "nwcprdprcs01", env: "Northwind · CS PRD", role: "Process Scheduler", cpu: series(21, 48, 33, 22), mem: series(22, 48, 52, 9), disk: 47, alarm: "info" },
 ];
 export const alarms = [
-  { sev: "critical", title: "CPU above 85% for 10 minutes", host: "pkhprdapp01", env: "Parker · HCM PRD", since: "14 min", source: "OCI Monitoring", metric: "CpuUtilization", agent: "Two app server processes (PSAPPSRV) are pinned since the 6:30 PM payroll run started. Pattern matches last Thursday's; it eased after the run." },
-  { sev: "warning", title: "/u01 block volume 87% full", host: "pkhdevapp01", env: "Parker · HCM DEV", since: "2 h", source: "OCI Monitoring", metric: "DiskUtilization", agent: "Tonight's patch needs 6.4 GB. Three old patch bundles from the Apr and Jul CPUs use 11.4 GB and can be removed." },
+  { sev: "critical", title: "CPU above 85% for 10 minutes", host: "pkhprdapp01", env: "Demo University · HCM PRD", since: "14 min", source: "OCI Monitoring", metric: "CpuUtilization", agent: "Two app server processes (PSAPPSRV) are pinned since the 6:30 PM payroll run started. Pattern matches last Thursday's; it eased after the run." },
+  { sev: "warning", title: "/u01 block volume 87% full", host: "pkhdevapp01", env: "Demo University · HCM DEV", since: "2 h", source: "OCI Monitoring", metric: "DiskUtilization", agent: "Tonight's patch needs 6.4 GB. Three old patch bundles from the Apr and Jul CPUs use 11.4 GB and can be removed." },
   { sev: "info", title: "Process Scheduler queue rising", host: "nwcprdprcs01", env: "Northwind · CS PRD", since: "32 min", source: "OCI Logging", metric: "Queued requests", agent: "41 queued requests, mostly nightly enrolment reports. Within normal range for term start." },
 ];
 export const monitoringSource = { name: "OCI Monitoring", via: "OCI Connector Hub → Streaming → Pegasus", tenancies: 2, lag: "38s", status: "streaming" };
@@ -292,7 +292,7 @@ export const integrations = [
   {
     group: "Ticketing and change approval", note: "Pegasus raises the change, waits for approval, then unlocks Apply.",
     items: [
-      { id: "jira", name: "Jira Cloud", status: "connected", detail: "astute.atlassian.net · project PSADMIN · checks every 5 min", used: "Parker, Northwind, Summit" },
+      { id: "jira", name: "Jira Cloud", status: "connected", detail: "astute.atlassian.net · project PSADMIN · checks every 5 min", used: "Demo University, Northwind, Summit" },
       { id: "servicenow", name: "ServiceNow", status: "ready", detail: "Change requests (Normal or Standard), CAB approval state, assignment group", used: "Cascade Health" },
       { id: "webhook", name: "Other help desk (webhook)", status: "planned", detail: "Generic adapter: create, poll and close a change through a webhook" },
     ],
@@ -300,7 +300,7 @@ export const integrations = [
   {
     group: "Monitoring and observability", note: "One module, one view of each instance, whichever tool collects the data.",
     items: [
-      { id: "oci-monitoring", name: "OCI Monitoring", status: "connected", detail: "Metrics and alarms through OCI Connector Hub → Streaming", used: "Parker, Northwind" },
+      { id: "oci-monitoring", name: "OCI Monitoring", status: "connected", detail: "Metrics and alarms through OCI Connector Hub → Streaming", used: "Demo University, Northwind" },
       { id: "oci-logging", name: "OCI Logging", status: "beta", detail: "Audit and service logs for history and search" },
       { id: "solarwinds", name: "SolarWinds", status: "implementation", detail: "Built per customer during implementation" },
       { id: "nagios", name: "Nagios", status: "implementation", detail: "Built per customer during implementation" },
@@ -330,7 +330,7 @@ export const integrations = [
 export const agent = {
   name: "Pegasus Agent",
   briefing: [
-    "Parker HCM DEV is cleared to patch tonight, 12:00–7:00 AM EDT (PSADMIN-872, approved by Gopinath at 3:31 PM). I'll take boot and block volume backups before anything changes.",
+    "Demo University HCM DEV is cleared to patch tonight, 12:00–7:00 AM EDT (PSADMIN-872, approved by Alex at 3:31 PM). I'll take boot and block volume backups before anything changes.",
     "Two things need you: an SSH key request is waiting for a second approver, and /u01 on pkhdevapp01 is 87% full. The patch needs 6.4 GB; I can free 11.4 GB of old patch bundles.",
   ],
   suggestions: [
@@ -352,9 +352,9 @@ export const agent = {
         { name: "advisory.read", args: "cpu=2026-10", out: "5 components · 24 CVEs", ms: 820, tier: "read" },
         { name: "fleet.patch_levels", args: "clients=all", out: "16 environments", ms: 1240, tier: "read" },
       ],
-      answer: "13 of 16 environments are behind the October CPU. The biggest risk is WebLogic CVE-2026-61842 (CVSS 9.8, exploitable remotely without signing in). It affects 8 environments, 3 of them production: Parker HCM PRD, Parker CS PRD and Northwind CS PRD. Summit's connector has been offline for 3h, so its 3 environments are last-known only.",
-      table: [["Parker", "5 of 6", "9.8"], ["Northwind", "3 of 4", "9.8"], ["Summit", "3 of 3", "8.1"], ["Cascade", "2 of 3", "7.5"]],
-      proposal: { title: "Draft change requests for the 3 production environments", steps: ["Pick windows from each client's maintenance calendar", "Add boot and block volume backups", "Raise in Jira (Parker) and ServiceNow (Cascade)"], tier: "write" },
+      answer: "13 of 16 environments are behind the October CPU. The biggest risk is WebLogic CVE-2026-61842 (CVSS 9.8, exploitable remotely without signing in). It affects 8 environments, 3 of them production: Demo University HCM PRD, Demo University CS PRD and Northwind CS PRD. Summit's connector has been offline for 3h, so its 3 environments are last-known only.",
+      table: [["Demo University", "5 of 6", "9.8"], ["Northwind", "3 of 4", "9.8"], ["Summit", "3 of 3", "8.1"], ["Cascade", "2 of 3", "7.5"]],
+      proposal: { title: "Draft change requests for the 3 production environments", steps: ["Pick windows from each client's maintenance calendar", "Add boot and block volume backups", "Raise in Jira (Demo University) and ServiceNow (Cascade)"], tier: "write" },
     },
     "Clean up /u01 on pkhdevapp01": {
       tools: [
@@ -385,17 +385,17 @@ export const agent = {
 
 // Where each point from the 29 Oct review shows up in the designs.
 export const traceability = [
-  { said: "Security score per patch, highest first, CVEs on hover", who: "Arvind (last review)", where: "Patching: CVSS-ranked list, CVE popover, advisory and readme links" },
-  { said: "Show the time zone next to every scheduled time; default to the server's", who: "Gopinath, Kanchan", where: "Request approval: time zone menu (server default), zone shown beside every time" },
-  { said: "Back up boot and block volumes before OS and CPU patches", who: "Gopinath", where: "Pre-flight checklist and run ledger steps 2–3" },
-  { said: "Clean up old patch downloads before block volumes fill", who: "Gopinath", where: "Monitoring alarm and an agent cleanup plan for /u01" },
-  { said: "Email the temporary password and sign-in link automatically", who: "Gopinath", where: "Add a person: “Email a temporary password and sign-in link” on by default" },
-  { said: "Two-person approval for adding or removing SSH keys", who: "Arvind", where: "SSH access: request cards with a second approver and Jira ticket" },
-  { said: "Monitoring module: OCI observability in a single pane of glass", who: "Arvind", where: "Monitoring: host metrics, alarms, source shown as OCI Connector Hub" },
-  { said: "Ticketing as a pluggable adapter with a config screen (Jira, ServiceNow)", who: "Arvind, Kanchan", where: "Integrations: adapter cards with on-screen configuration" },
+  { said: "Security score per patch, highest first, CVEs on hover", who: "Jordan (last review)", where: "Patching: CVSS-ranked list, CVE popover, advisory and readme links" },
+  { said: "Show the time zone next to every scheduled time; default to the server's", who: "Alex, Morgan", where: "Request approval: time zone menu (server default), zone shown beside every time" },
+  { said: "Back up boot and block volumes before OS and CPU patches", who: "Alex", where: "Pre-flight checklist and run ledger steps 2–3" },
+  { said: "Clean up old patch downloads before block volumes fill", who: "Alex", where: "Monitoring alarm and an agent cleanup plan for /u01" },
+  { said: "Email the temporary password and sign-in link automatically", who: "Alex", where: "Add a person: “Email a temporary password and sign-in link” on by default" },
+  { said: "Two-person approval for adding or removing SSH keys", who: "Jordan", where: "SSH access: request cards with a second approver and Jira ticket" },
+  { said: "Monitoring module: OCI observability in a single pane of glass", who: "Jordan", where: "Monitoring: host metrics, alarms, source shown as OCI Connector Hub" },
+  { said: "Ticketing as a pluggable adapter with a config screen (Jira, ServiceNow)", who: "Jordan, Morgan", where: "Integrations: adapter cards with on-screen configuration" },
   { said: "Monthly vs quarterly CPU per client", who: "Ashwini", where: "Client cadence chip; patching cadence toggle" },
-  { said: "Next phases: Windows, database and PeopleTools patching", who: "Arvind, Gopinath", where: "Patching: ‘Coming next’ modules" },
-  { said: "Works off OCI: on-prem, Azure, AWS", who: "Kanchan", where: "Fleet shows cloud per client; Integrations ‘Where environments run’" },
+  { said: "Next phases: Windows, database and PeopleTools patching", who: "Jordan, Alex", where: "Patching: ‘Coming next’ modules" },
+  { said: "Works off OCI: on-prem, Azure, AWS", who: "Morgan", where: "Fleet shows cloud per client; Integrations ‘Where environments run’" },
   { said: "Make it agentic", who: "Bala (future scope)", where: "Agent briefing, plan cards with permission tiers, autonomy levels, agent rows in audit" },
 ];
 
@@ -408,10 +408,10 @@ export const traceabilityNov5 = [
   { said: "Mission Control briefing should be fleet-wide: patching, planned downtime, new CVEs, threat advisories", where: "Mission Control: fleet briefing in four columns" },
   { said: "KPI cards belong on the customer page; replace them with an overall health monitor", where: "Fleet › customer: the four KPI cards, scoped to the customer. Mission Control: patching current vs behind, vulnerability exposure, reachability and uptime" },
   { said: "Larger tiles, 2–3 per row, with alerts, pending tasks, schedule, Jira ticket and server details; scroll left/right", where: "Fleet: large environment tiles in a carousel with arrows and page dots" },
-  { said: "Customer filter at the top; default to the customer the admin works on; cross-customer view for leads", where: "Fleet: customer picker, opens on Parker; “All customers · for leads”" },
+  { said: "Customer filter at the top; default to the customer the admin works on; cross-customer view for leads", where: "Fleet: customer picker, opens on Demo University; “All customers · for leads”" },
   { said: "Hamburger menu on each tile: start all, stop all, clear cache, test connection; single servers stay in the detail", where: "Tile menu (☰) with the four actions and Copy link; per-server Start/Stop/Restart in the environment detail" },
   { said: "Remove must not be a simple popup: change management, kept 30 days, restorable", where: "Request removal: reason → change ticket → second approver → type the name; Pending removal until approved; Removals panel with the 30-day countdown and Restore" },
-  { said: "Connect to Parker first via OCID and pull live data", where: "Fleet › Parker: “Live from OCI” and a Connect to OCI drawer (tenancy, user and compartment OCIDs, API key, test)" },
+  { said: "Connect to Demo University first via OCID and pull live data", where: "Fleet › Demo University: “Live from OCI” and a Connect to OCI drawer (tenancy, user and compartment OCIDs, API key, test)" },
   { said: "Consolidated graphs per metric across servers, drill into one server; uptime for SLA", where: "Environment › Monitoring: one CPU / memory / disk chart for all servers, click a server to drill in. Environment › Uptime: 30-day bars, SLA target, incidents" },
   { said: "View PeopleSoft logs (app server, web server, process scheduler) without remote desktop", where: "Environment › Logs: files from the standard path under each domain on the /u01 block volume, with search, level filter, follow and download" },
   { said: "Jira emails should deep-link into Pegasus, straight to the environment, ready to patch", where: "Every environment has a link (#/fleet/<client>/<env>?ticket=…); sign-in returns to it; a banner offers Apply patch. Preview the email from the ticket" },
@@ -439,14 +439,14 @@ export const DOMAIN_STATES = { running: "Running", stopped: "Stopped", unknown: 
 
 export const jobs = [
   { when: "7:10 PM", what: "Check status", env: "HCM DEV", by: "Schedule", result: "done", note: "3 of 3 running" },
-  { when: "3:02 PM", what: "Check patch levels", env: "HCM DEV", by: "Ashwini C.", result: "done", note: "4 components behind" },
-  { when: "2:41 PM", what: "Download and stage", env: "HCM DEV", by: "Ashwini C.", result: "done", note: "Copied to /u01/staging on 3 servers" },
-  { when: "11:20 AM", what: "Clear cache", env: "HCM TST", by: "Safi", result: "done" },
+  { when: "3:02 PM", what: "Check patch levels", env: "HCM DEV", by: "Casey B.", result: "done", note: "4 components behind" },
+  { when: "2:41 PM", what: "Download and stage", env: "HCM DEV", by: "Casey B.", result: "done", note: "Copied to /u01/staging on 3 servers" },
+  { when: "11:20 AM", what: "Clear cache", env: "HCM TST", by: "Taylor Kim", result: "done" },
   { when: "7:00 AM", what: "Start all", env: "HCM DEV", by: "Schedule", result: "done" },
-  { when: "Yesterday", what: "Apply all", env: "FIN UAT", by: "Rajes", result: "done", note: "PSADMIN-866" },
+  { when: "Yesterday", what: "Apply all", env: "FIN UAT", by: "Riley Chen", result: "done", note: "PSADMIN-866" },
 ];
 export const jobOutput = [
-  "job 41c2 · start all · Parker HCM DEV · signed, verified by pkr-conn-01",
+  "job 41c2 · start all · Demo University HCM DEV · signed, verified by pkr-conn-01",
   "pkhdevapp01 · psadmin -c boot -d HCMDEV",
   "  Booting all admin and server processes in /u01/psft/cfg/appserv/HCMDEV/PSTUXCFG",
   "  tmboot: 14 processes started",
@@ -479,20 +479,20 @@ export const patchHosts = [
 export const PATCH_STATUS = { needed: "Update available", ok: "Up to date", "no-target": "Unknown", deferred: "With the next CPU" };
 export const patchChecks = { levelsRead: "6 min ago", oracleLookedUp: "2 h ago", cacheHours: 12, auto: { check: true, every: "every day", stage: "Non-production environments", last: "6:00 AM" } };
 
-// Change tickets for Parker, one per state the app knows.
+// Change tickets for Demo University, one per state the app knows.
 export const changeTickets = [
-  { key: "PSADMIN-872", env: "HCM DEV", scope: "All 4 outstanding updates", status: "approved", detail: "Approved by Gopinath S. · 3:31 PM", window: "Fri 12:00–7:00 AM EDT" },
+  { key: "PSADMIN-872", env: "HCM DEV", scope: "All 4 outstanding updates", status: "approved", detail: "Approved by Alex M. · 3:31 PM", window: "Fri 12:00–7:00 AM EDT" },
   { key: "PSADMIN-870", env: "HCM TST", scope: "All 4 outstanding updates", status: "pending", detail: "Not approved yet (Jira status: Waiting for approval) · checked 2 min ago", window: "Sat 10:00 PM–Sun 4:00 AM EDT" },
   { key: "PSADMIN-866", env: "FIN UAT", scope: "JDK 21.0.13", status: "applied", detail: "Applied yesterday 11:48 PM · result posted to the ticket" },
   { key: "PSADMIN-861", env: "HCM PRD", scope: "WebLogic Oct2026 CPU", status: "stale", detail: "The plan changed after this ticket was raised" },
-  { key: "PSADMIN-857", env: "CS PRD", scope: "All 2 outstanding updates", status: "rejected", detail: "Rejected by Kanchan S.: “wait for the payroll freeze to end”" },
+  { key: "PSADMIN-857", env: "CS PRD", scope: "All 2 outstanding updates", status: "rejected", detail: "Rejected by Morgan D.: “wait for the payroll freeze to end”" },
 ];
 export const TICKET_STATUS = { approved: "Approved", pending: "Waiting for approval", applying: "Applying now", applied: "Applied", rejected: "Rejected", stale: "Plan changed", failed: "Last apply failed" };
 export const CHANGE_TYPES = ["Standard", "Normal", "Emergency"];
 
 // Connectors tab.
 export const connectors = [
-  { client: "Parker", name: "pkr-conn-01", hostname: "pkrjump01", online: true, lastSeen: "12s ago", version: "2.4.1", update: "Up to date", auth: "Certificate", authDetail: "valid until Dec 29, 2026, renews by itself" },
+  { client: "Demo University", name: "pkr-conn-01", hostname: "pkrjump01", online: true, lastSeen: "12s ago", version: "2.4.1", update: "Up to date", auth: "Certificate", authDetail: "valid until Dec 29, 2026, renews by itself" },
   { client: "Northwind College", name: "nwc-conn-01", hostname: "nwcadm01", online: true, lastSeen: "4s ago", version: "2.4.1", update: "Up to date", auth: "Certificate", authDetail: "valid until Jan 20, 2027, renews by itself" },
   { client: "Cascade Health", name: "csh-conn-02", hostname: "cshjump02", online: true, lastSeen: "21s ago", version: "2.3.8", update: "2.4.1 available", canUpdate: true, auth: "Certificate", authDetail: "valid until Dec 02, 2026, renews by itself" },
   { client: "Summit County", name: "smc-conn-01", hostname: "smcadmin", online: false, lastSeen: "3 h ago", version: "2.4.1", update: "Up to date", auth: "Shared secret", authDetail: "switches to a certificate the next time the connector starts" },
@@ -502,7 +502,7 @@ export const signingKey = "ed25519 · SHA256:Mk3v…Qe8T";
 
 // Settings tab (per client).
 export const clientSettings = {
-  oci: { tenancy: "parkeroci", region: "us-ashburn-1" },
+  oci: { tenancy: "demouoci", region: "us-ashburn-1" },
   jira: {
     enabled: true, require: "Every environment", deployment: "Jira Cloud", url: "https://astute.atlassian.net", user: "svc-pegasus@beastute.com",
     project: "PSADMIN", issueType: "Change", changeType: "Normal", risk: "Medium", impact: "Moderate", urgency: "Medium",
@@ -524,14 +524,14 @@ export const scheduleRuns = [
 ];
 export const SCHEDULE_ACTIONS = ["Office hours: start, then stop", "Stop all", "Start all", "Restart all", "Clear cache and restart"];
 
-export const removedEnvs = [{ env: "HCM SBX", domains: 2, schedules: 1, by: "Ashwini C.", when: "3 days ago", until: "Nov 27, 2026" }];
+export const removedEnvs = [{ env: "HCM SBX", domains: 2, schedules: 1, by: "Casey B.", when: "3 days ago", until: "Nov 27, 2026" }];
 
 // People statuses as the app shows them.
 export const PERSON_STATUS = ["Active", "Temporary password", "MFA not set up", "Locked", "Disabled"];
 
 // The app's existing Console AI: asks the client's OCI Console AI through your own OCI sign-in.
 export const consoleAi = {
-  tenancy: "parkeroci", region: "us-ashburn-1",
+  tenancy: "demouoci", region: "us-ashburn-1",
   q: "Which block volumes attached to pkhdevapp01 have no backup policy?",
   a: "One: pkhdevapp01-u01 (512 GB, /u01) has no backup policy assigned. The boot volume uses the Bronze policy. You can assign a policy under Block Storage → Block Volumes → pkhdevapp01-u01 → Backup policy.",
 };
@@ -553,4 +553,117 @@ export const parity = [
   { today: "Settings", what: "OCI Console tenancy and region; Jira change approval (needed for, Cloud or Data Center, project, issue and change type, risk, impact, urgency, transitions, approved and rejected statuses, block self-approval, test, remove token); patch plan; staging folder; CPU targets", where: "Settings" },
   { today: "Activity", what: "Everything people and Pegasus did, per client and overall", where: "Audit log" },
   { today: "People and access", what: "Add a person, role, works for, status (active, temporary password, MFA not set up, locked, disabled), reset password, reset MFA, disable", where: "People" },
+];
+
+// ── Deterministic Demo Monitoring data (for built-in Demo customer & ?demo) ─────────────────────
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+const DEMO_RANGE_SPEC = {
+  "1h": { step: 60, count: 60 },
+  "6h": { step: 300, count: 72 },
+  "24h": { step: 300, count: 96 },
+  "7d": { step: 3600, count: 84 },
+};
+
+export const demoUsageHosts = hosts.map((h) => {
+  const seed = hashStr(h.host);
+  const cpu = h.cpu[h.cpu.length - 1];
+  const mem = h.mem[h.mem.length - 1];
+  const readBps = 320 * 1024 + (seed % 1400) * 1024;
+  const writeBps = 95 * 1024 + ((seed >> 3) % 480) * 1024;
+  const inBps = 140 * 1024 + ((seed >> 5) % 900) * 1024;
+  const outBps = 220 * 1024 + ((seed >> 7) % 1200) * 1024;
+  return {
+    env: h.env.replace(/^Demo University · /, ""),
+    host: h.host,
+    source: h.host.startsWith("pkh") ? "oci" : "ssh",
+    sampled_at: new Date(Date.now() - 45_000).toISOString(),
+    cpu: Number(cpu.toFixed(1)),
+    mem: Number(mem.toFixed(1)),
+    load1: Number((0.4 + (cpu / 40)).toFixed(2)),
+    disk: [
+      { mount: "/u01", used_pct: Number(h.disk.toFixed(1)) },
+      { mount: "/", used_pct: Number((28 + (seed % 25)).toFixed(1)) },
+    ],
+    io: {
+      read_bps: readBps,
+      write_bps: writeBps,
+      read_iops: Math.round(readBps / 32768),
+      write_iops: Math.round(writeBps / 16384),
+    },
+    net: { in_bps: inBps, out_bps: outBps },
+    alarms_open: h.alarm ? 1 : 0,
+  };
+});
+
+export function demoHostSeries(host, metric, range = "6h", mount = "/u01") {
+  const spec = DEMO_RANGE_SPEC[range] || DEMO_RANGE_SPEC["6h"];
+  const seed = hashStr(`${host}|${metric}|${range}|${mount}`);
+  const u = demoUsageHosts.find((x) => x.host === host) || demoUsageHosts[0];
+  let base = 40, amp = 14, clampMax = 100;
+  if (metric === "cpu") { base = u.cpu; amp = 18; }
+  else if (metric === "mem") { base = u.mem; amp = 6; }
+  else if (metric === "disk") { base = u.disk.find((d) => d.mount === mount)?.used_pct ?? 55; amp = 2.5; }
+  else if (metric === "disk_read_bps") { base = u.io.read_bps; amp = base * 0.45; clampMax = Infinity; }
+  else if (metric === "disk_write_bps") { base = u.io.write_bps; amp = base * 0.4; clampMax = Infinity; }
+  else if (metric === "disk_read_iops") { base = u.io.read_iops; amp = base * 0.45; clampMax = Infinity; }
+  else if (metric === "disk_write_iops") { base = u.io.write_iops; amp = base * 0.4; clampMax = Infinity; }
+  else if (metric === "net_in_bps") { base = u.net.in_bps; amp = base * 0.5; clampMax = Infinity; }
+  else if (metric === "net_out_bps") { base = u.net.out_bps; amp = base * 0.5; clampMax = Infinity; }
+
+  const now = Math.floor(Date.now() / (spec.step * 1000)) * spec.step * 1000;
+  const points = [];
+  let s = seed || 1;
+  for (let i = 0; i < spec.count; i++) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const wave = Math.sin((i / spec.count) * Math.PI * 3 + (seed % 7)) * 0.5;
+    const noise = ((s % 1000) / 1000 - 0.5) * 0.8;
+    const val = Math.max(0.5, Math.min(clampMax, base + amp * (wave + noise)));
+    const maxV = Math.min(clampMax, val * (1.06 + ((s >> 4) % 12) / 100));
+    const t = new Date(now - (spec.count - 1 - i) * spec.step * 1000).toISOString();
+    points.push({ t, avg: Number(val.toFixed(1)), max: Number(maxV.toFixed(1)) });
+  }
+  return { host, metric, range, step_seconds: spec.step, points };
+}
+
+export const demoAlarms = [
+  {
+    id: 101,
+    severity: "critical",
+    title: "CPU above 85% for 14 min",
+    env: "HCM PRD",
+    host: "pkhprdapp01",
+    metric: "cpu",
+    value: 88.2,
+    threshold: 85,
+    source: "oci",
+    state: "open",
+    first_seen: new Date(Date.now() - 14 * 60_000).toISOString(),
+    last_seen: new Date(Date.now() - 45_000).toISOString(),
+    ticket: { key: "DMU-879", url: "#" },
+    ticket_error: null,
+  },
+  {
+    id: 102,
+    severity: "warning",
+    title: "Disk /u01 at 87%",
+    env: "HCM DEV",
+    host: "pkhdevapp01",
+    metric: "disk",
+    value: 87.0,
+    threshold: 85,
+    source: "pegasus",
+    state: "open",
+    first_seen: new Date(Date.now() - 40 * 60_000).toISOString(),
+    last_seen: new Date(Date.now() - 45_000).toISOString(),
+    ticket: null,
+    ticket_error: null,
+  },
 ];

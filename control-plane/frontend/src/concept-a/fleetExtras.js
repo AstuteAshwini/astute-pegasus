@@ -5,12 +5,12 @@ import { clients, allEnvs, series, serversFor } from "../shared/data.js";
 // ── Mission Control: fleet-wide briefing (no instance-specific alerts here) ──────────────────────
 export const fleetBriefing = [
   { kind: "patching", title: "Scheduled patching", lines: [
-    { text: "Parker HCM DEV · tonight 12:00–7:00 AM EDT", meta: "PSADMIN-872 · approved" },
+    { text: "Demo University HCM DEV · tonight 12:00–7:00 AM EDT", meta: "PSADMIN-872 · approved" },
     { text: "Northwind CS TST · Sat 10:00 PM MST", meta: "NWOPS-311 · waiting for approval" },
     { text: "Cascade HCM TST · Tue 9:00 PM PST", meta: "CHG0041877 · draft" },
   ] },
   { kind: "downtime", title: "Planned downtime", lines: [
-    { text: "Parker HCM PRD · Sun 2:00–4:00 AM EDT", meta: "OCI host maintenance (us-ashburn-1)" },
+    { text: "Demo University HCM PRD · Sun 2:00–4:00 AM EDT", meta: "OCI host maintenance (us-ashburn-1)" },
     { text: "Summit County datacenter · Sat 6:00 PM MDT", meta: "Customer network work · connector offline expected" },
   ] },
   { kind: "cve", title: "New CVEs", lines: [
@@ -49,7 +49,7 @@ export const health = {
 
 // ── Fleet: customer-level alerts (moved here from Mission Control) ───────────────────────────────
 export const customerBriefing = {
-  parker: "HCM DEV is cleared to patch tonight, 12:00–7:00 AM EDT (PSADMIN-872, approved by Gopinath at 3:31 PM). I'll take boot and block volume backups before anything changes. Two things need you: an SSH key request is waiting for a second approver, and /u01 on pkhdevapp01 is 87% full.",
+  parker: "HCM DEV is cleared to patch tonight, 12:00–7:00 AM EDT (PSADMIN-872, approved by Alex at 3:31 PM). I'll take boot and block volume backups before anything changes. Two things need you: an SSH key request is waiting for a second approver, and /u01 on pkhdevapp01 is 87% full.",
   northwind: "CS PRD is one component behind (WebLogic). NWOPS-311 for CS TST is waiting for approval; the Process Scheduler queue on nwcprdprcs01 is rising but within the normal range for term start.",
   cascade: "Connector csh-conn-02 is on 2.3.8 and its certificate expires in 12 days. HCM PRD and TST share CVSS 7.5 in Tuxedo.",
   summit: "The connector has been offline for 3 hours, so every state here is last-known. Summit's network team scheduled work this Saturday.",
@@ -57,7 +57,7 @@ export const customerBriefing = {
 export const customerQueue = [
   { client: "parker", env: "pkr-hcm-dev", icon: "shield", tone: "cyan", title: "PSADMIN-872 is approved", sub: "HCM DEV · Apply unlocks for the 12:00 AM EDT window", cta: "Open change", to: "patching" },
   { client: "parker", env: "pkr-hcm-dev", icon: "disk", tone: "orange", title: "/u01 is 87% full on pkhdevapp01", sub: "Tonight's patch needs 6.4 GB · 11.4 GB can be freed", cta: "Ask agent", ask: "Clean up /u01 on pkhdevapp01" },
-  { client: "parker", env: "pkr-hcm-tst", icon: "key", tone: "apricot", title: "SSH key needs a second approver", sub: "Mohammed Jiyash · HCM TST · PSADMIN-874", cta: "Review", to: "access" },
+  { client: "parker", env: "pkr-hcm-tst", icon: "key", tone: "apricot", title: "SSH key needs a second approver", sub: "Sam Lee · HCM TST · PSADMIN-874", cta: "Review", to: "access" },
   { client: "parker", env: "pkr-hcm-prd", icon: "cpu", tone: "orange", title: "CPU above 85% on pkhprdapp01", sub: "HCM PRD · 14 min · payroll run", cta: "Ask agent", ask: "Why is pkhprdapp01 CPU high?" },
   { client: "northwind", env: "nwc-cs-tst", icon: "shield", tone: "apricot", title: "NWOPS-311 waiting for approval", sub: "CS TST · Sat 10:00 PM MST window", cta: "Open change", to: "patching" },
   { client: "cascade", env: null, icon: "refresh", tone: "apricot", title: "Connector 2.3.8 → 2.4.1", sub: "Update available · certificate expires in 12 days", cta: "Update", to: "connectors" },
@@ -67,7 +67,7 @@ export const customerQueue = [
 // ── Per-environment detail for the large tiles ───────────────────────────────────────────────────
 const JIRA = {
   "pkr-hcm-dev": { key: "PSADMIN-872", status: "approved", title: "Oct 2026 CPU · Linux, WebLogic, JDK, Tuxedo" },
-  "pkr-hcm-tst": { key: "PSADMIN-874", status: "pending", title: "SSH key for Mohammed Jiyash" },
+  "pkr-hcm-tst": { key: "PSADMIN-874", status: "pending", title: "SSH key for Sam Lee" },
   "pkr-hcm-prd": { key: "PSADMIN-879", status: "pending", title: "Oct 2026 CPU · production, after TST sign-off" },
   "pkr-fin-uat": { key: "PSADMIN-866", status: "applied", title: "Sep 2026 bundle applied" },
   "nwc-cs-tst": { key: "NWOPS-311", status: "pending", title: "Oct 2026 CPU · CS TST" },
@@ -193,7 +193,7 @@ export function logLines(server, file) {
   ];
 }
 
-// ── OCI connection for live data (Parker first) ──────────────────────────────────────────────────
+// ── OCI connection for live data (Demo University first) ──────────────────────────────────────────────────
 export const ociConnection = {
   parker: { tenancy: "ocid1.tenancy.oc1..aaaaaaaa7xq2k3pmh4lzv5d", user: "ocid1.user.oc1..aaaaaaaapegasus2v6n3", fingerprint: "4f:9a:21:…:c8:0e", region: "us-ashburn-1", compartment: "ocid1.compartment.oc1..aaaaaaaaparkerpsft", status: "live", synced: "38s ago", instances: 17 },
 };

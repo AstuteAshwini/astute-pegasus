@@ -30,7 +30,7 @@ function DemoSchedules() {
       <div className="mb-4 grid grid-cols-1 gap-3 @3xl:grid-cols-3">
         <Stat icon={Leaf} label="Hours stopped per week" value={schedules.filter((x) => x.rule !== "Always on").reduce((n, x) => n + 168 - x.grid.flat().reduce((a, b) => a + b, 0), 0)} suffix=" of 504" foot="across the 3 environments on a plan" />
         <Stat icon={CalendarClock} label="Environments on a plan" value={3} suffix=" of 16" foot="13 run around the clock" />
-        <Stat icon={PauseCircle} label="Next action" text="7:00 PM" foot="Parker HCM DEV stop · skipped for PSADMIN-872" tone="apricot" />
+        <Stat icon={PauseCircle} label="Next action" text="7:00 PM" foot="Demo University HCM DEV stop · skipped for PSADMIN-872" tone="apricot" />
       </div>
 
       <AllSchedules />
@@ -58,7 +58,7 @@ function AllSchedules() {
           <tbody>
             {rows.map((r, i) => (
               <tr key={r.env + r.what + r.when} className="border-b border-fg/[0.05] last:border-0">
-                <td className="px-5 py-3"><span className="flex items-center gap-2 text-fg">Parker · {r.env}<TierTag tier={r.tier} /></span>{r.note && <span className="text-[11.5px] text-muted/80">{r.note}</span>}{r.source && <span className="text-[11.5px] text-muted/70">{r.source}</span>}</td>
+                <td className="px-5 py-3"><span className="flex items-center gap-2 text-fg">Demo University · {r.env}<TierTag tier={r.tier} /></span>{r.note && <span className="text-[11.5px] text-muted/80">{r.note}</span>}{r.source && <span className="text-[11.5px] text-muted/70">{r.source}</span>}</td>
                 <td className="px-5 py-3 text-fg">{r.what}</td>
                 <td className="px-5 py-3"><span className="text-muted">{r.when}</span><span className="block font-mono text-[11px] text-muted/70">{r.tz}</span></td>
                 <td className="px-5 py-3">

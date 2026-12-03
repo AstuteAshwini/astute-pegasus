@@ -89,7 +89,7 @@ function DemoPatching() {
               <Line k="Critical Patch Update" v="October 2026" />
               <Line k="Released" v={advisory.released} />
               <Line k="Next CPU" v={advisory.next} />
-              <Line k="Parker takes" v="Monthly + quarterly" />
+              <Line k="Demo University takes" v="Monthly + quarterly" />
               <Line k="Latest Infrastructure DPK" v={`${infraDpk.patch} · ${infraDpk.released}`} />
               <div className="flex gap-3 pt-1"><ExtLink>Advisory</ExtLink><ExtLink>Risk matrix</ExtLink><ExtLink>Cloud Manager notes</ExtLink></div>
             </div>
@@ -116,7 +116,7 @@ function DemoPatching() {
       <Confirm open={confirmApply} onClose={() => setConfirmApply(false)} title="Apply all outstanding updates to HCM DEV?" cta="Apply"
         onConfirm={() => { setConfirmApply(false); setRunning(true); }}>
         <p>This takes HCM DEV down once: every domain is stopped, Pegasus checks nothing is still running, then applies in order: OS updates (sudo yum -y update) on all 3 servers; JDK 21.0.13; WebLogic Oct2026 CPU on pkhdevweb01; Tuxedo RP052 on pkhdevapp01, pkhdevprcs01. Each middleware home is backed up first, and the boot and block volumes before that. If a step fails the rest are skipped, and the domains are started again either way.</p>
-        <p className="mt-2">Approved under PSADMIN-872 by Gopinath S.; the result is posted back to the ticket.</p>
+        <p className="mt-2">Approved under PSADMIN-872 by Alex M.; the result is posted back to the ticket.</p>
         <label className="mt-3 flex items-start gap-2 text-fg"><input type="checkbox" defaultChecked className="mt-1 accent-[#0B89A1]" />Reboot servers where Linux says it's needed (after all updates, before PeopleSoft starts)</label>
       </Confirm>
       <PatchRun open={running} onClose={() => setRunning(false)} />
@@ -126,10 +126,10 @@ function DemoPatching() {
 
 const STEPS = [
   { k: "Plan drafted", who: "Pegasus Agent", t: "3:05 PM", agent: true },
-  { k: "Ticket raised", who: "Ashwini C.", t: "3:22 PM" },
-  { k: "Approved", who: "Gopinath S.", t: "3:31 PM" },
+  { k: "Ticket raised", who: "Casey B.", t: "3:22 PM" },
+  { k: "Approved", who: "Alex M.", t: "3:31 PM" },
   { k: "Window", who: "Fri 12:00–7:00 AM", t: "EDT" },
-  { k: "Apply", who: "Safi (operator)", t: "on shift" },
+  { k: "Apply", who: "Taylor Kim (operator)", t: "on shift" },
   { k: "Verify", who: "Pegasus", t: "after apply" },
 ];
 
@@ -154,7 +154,7 @@ function ChangeLifecycle({ matches, toStage, downloading, onDownload, onApply })
             <div className="font-mono text-muted/80">signature 7f3c·91ab</div>
           </div>
           {matches && toStage.length > 0 && <Button icon={downloading ? Loader2 : Download} onClick={onDownload} disabled={!!downloading}>{downloading ? "Downloading…" : `Download the last ${toStage.length}`}</Button>}
-          <Tooltip content={!matches ? "The selection differs from what was approved. Raise a new ticket to apply it." : toStage.length ? "Every update has to be downloaded to every server first." : "Approved by Gopinath S. Applies exactly the approved plan."}>
+          <Tooltip content={!matches ? "The selection differs from what was approved. Raise a new ticket to apply it." : toStage.length ? "Every update has to be downloaded to every server first." : "Approved by Alex M. Applies exactly the approved plan."}>
             <motion.button whileTap={{ scale: 0.97 }} disabled={!ready} onClick={onApply}
               className="relative flex h-11 items-center gap-2 overflow-hidden rounded-xl bg-accent px-5 font-display text-[15px] font-bold text-on-accent shadow-[0_0_0_1px_#00C6FF,0_0_40px_-6px_#00C6FF] day:shadow-[0_12px_30px_-12px_#0B89A1] transition disabled:bg-fg/10 disabled:text-muted/70 disabled:shadow-none">
               {ready && <motion.span className="absolute inset-0 bg-[linear-gradient(110deg,transparent_30%,#FFFFFF80_50%,transparent_70%)]" animate={{ x: ["-120%", "120%"] }} transition={{ duration: 2.2, repeat: Infinity, repeatDelay: 1.6 }} />}
@@ -214,7 +214,7 @@ function Row({ r, i, checked, onToggle, expanded, onExpand }) {
         <div className="text-right">
           {r.status === "needed" && <Pill tone="apricot">Needed</Pill>}
           {r.status === "ok" && <Pill tone="teal" icon={Check}>Up to date</Pill>}
-          {r.status === "deferred" && <Tooltip content="Parker is set to quarterly CPUs only; monthly OS errata wait for the January CPU."><Pill>Deferred</Pill></Tooltip>}
+          {r.status === "deferred" && <Tooltip content="Demo University is set to quarterly CPUs only; monthly OS errata wait for the January CPU."><Pill>Deferred</Pill></Tooltip>}
         </div>
       </div>
       <AnimatePresence initial={false}>
@@ -403,7 +403,7 @@ const TONE = { approved: "cyan", pending: "apricot", applying: "cyan", applied: 
 function Tickets({ onRequest }) {
   return (
     <Panel>
-      <PanelHead icon={Ticket} title="Change tickets · Parker" meta="Jira PSADMIN · checked every 5 minutes" action={<Button size="sm" variant="ghost" icon={RefreshCw}>Check now</Button>} />
+      <PanelHead icon={Ticket} title="Change tickets · Demo University" meta="Jira PSADMIN · checked every 5 minutes" action={<Button size="sm" variant="ghost" icon={RefreshCw}>Check now</Button>} />
       <div className="px-2 pb-2">
         {changeTickets.map((t, i) => (
           <motion.div key={t.key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, ease }}

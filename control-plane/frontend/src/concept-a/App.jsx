@@ -52,14 +52,20 @@ export default function App() {
   // Closed by default so pages get the full width; opening it keeps it open across pages.
   const [agentOpen, setAgentOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  // Admins work one customer at a time: default to the one they are on (Parker in the demo). "All" is for leads.
-  const [scope, setScope] = useState(L.live ? "" : "parker");
+  // Admins work one customer at a time: default to the one they are on. "All" is for leads.
+  const [scope, setScopeState] = useState(() => {
+    try { return localStorage.getItem("pegasus.scope") || (L.live ? "" : "parker"); } catch { return L.live ? "" : "parker"; }
+  });
+  const setScope = useCallback((v) => {
+    setScopeState(v);
+    try { if (v) localStorage.setItem("pegasus.scope", v); } catch {}
+  }, []);
   // Live: start on the signed-in person's own client, else the first one; fall back if the current one disappears.
   useEffect(() => {
     if (!L.live || !L.clients.length) return;
     if (scope === "all" || L.clients.some((c) => c.id === scope)) return;
     setScope(L.me?.clientId || L.clients[0].id);
-  }, [L.live, L.clients, L.me?.clientId, scope]);
+  }, [L.live, L.clients, L.me?.clientId, scope, setScope]);
   const [consoleAi, setConsoleAi] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || "day");
@@ -72,8 +78,8 @@ export default function App() {
   const shell = { route, go, agentOpen, setAgentOpen, askAgent, scope, setScope, openPalette: () => setPaletteOpen(true), openConsoleAi: () => setConsoleAi(true), theme, setTheme, working: agentState.turns.some((t) => !t.answering) };
   const Screen = current.el;
   const hasInvite = new URLSearchParams(window.location.search).has("invite");
-  if (L.live && !L.session) return <Loading />;
-  if (page === "signin" || (L.live && (hasInvite || !L.session.auth || L.session.must_change_password))) return <SignIn />;
+  if (L.realLive && !L.session) return <Loading />;
+  if (page === "signin" || (L.realLive && (hasInvite || !L.session.auth || L.session.must_change_password))) return <SignIn />;
 
   return (
     <Ctx.Provider value={shell}>
@@ -93,6 +99,7 @@ export default function App() {
                 transition={{ duration: 0.35, ease }}
                 className="mx-auto w-full max-w-[1400px] px-4 pb-24 pt-6 sm:px-10 sm:pt-9"
               >
+                {L.demoMode && <DemoBanner onExit={() => { L.setDemoMode(false); setScope(L.me?.clientId || L.realClients[0]?.id || "all"); }} />}
                 {L.live && !current.live && <SampleBanner />}
                 {L.error && <div role="alert" className="mb-5 rounded-xl border border-orange/50 bg-orange/10 px-4 py-2.5 text-[12.5px] text-fg">{L.error}</div>}
                 <Screen />
@@ -119,6 +126,16 @@ export default function App() {
 
 function Loading() {
   return <div className="grid h-screen place-items-center bg-ink text-muted"><Loader2 className="size-6 animate-spin text-accent" /></div>;
+}
+
+function DemoBanner({ onExit }) {
+  return (
+    <div role="status" className="mb-5 flex flex-wrap items-center gap-2.5 rounded-xl border border-apricot/60 bg-apricot/10 px-4 py-2 text-[12.5px] text-fg">
+      <FlaskConical className="size-4 shrink-0 text-warn day:text-orange" />
+      <span><b className="font-medium">Demo customer</b> · sample data, nothing here is real</span>
+      <button type="button" onClick={onExit} className="ml-auto text-[12px] font-medium text-accent hover:underline">Back to live</button>
+    </div>
+  );
 }
 
 // Shown on screens that are still on the design's sample data while the rest of the app is live.
@@ -272,11 +289,12 @@ function useClock(live) {
 
 function TopBar({ title, onOpenMenu }) {
   const { agentOpen, setAgentOpen, scope, setScope, openPalette, theme, setTheme, working } = useShell();
-  const { clients, live, me } = useLive();
+  const { clients, realClients, live, realLive, demoMode, setDemoMode, showDemo, me } = useLive();
   const [scopeOpen, setScopeOpen] = useState(false);
   const [addCustomerOpen, setAddCustomerOpen] = useState(false);
-  const sel = clients.find((c) => c.id === scope);
-  const canAddCustomer = live && me?.roleId === "admin" && !me?.clientId;
+  const pickerClients = realLive ? realClients : clients;
+  const sel = demoMode ? null : pickerClients.find((c) => c.id === scope);
+  const canAddCustomer = realLive && me?.roleId === "admin" && !me?.clientId;
   const clock = useClock(live);
   return (
     <header className="@container relative z-20 flex h-16 shrink-0 items-center gap-2 border-b border-line bg-[#003C5133] px-3 backdrop-blur-xl sm:gap-4 sm:px-6 day:bg-white day:backdrop-blur-none">
@@ -291,8 +309,8 @@ function TopBar({ title, onOpenMenu }) {
 
       <div className="relative ml-1 min-w-0 shrink">
         <button onClick={() => setScopeOpen((o) => !o)} className="flex h-9 max-w-[155px] items-center gap-2 whitespace-nowrap rounded-lg border border-fg/10 bg-fg/[0.04] pl-1.5 pr-2 text-[13px] hover:bg-fg/[0.08] sm:max-w-none sm:pr-2.5">
-          <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-md bg-navy px-1 font-mono text-[9.5px] font-semibold text-cyan ring-1 ring-fg/10">{sel ? sel.code : clients.length}</span>
-          <span className="truncate">{sel ? sel.name : "All clients"}</span>
+          <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-md bg-navy px-1 font-mono text-[9.5px] font-semibold text-cyan ring-1 ring-fg/10">{demoMode ? "DEMO" : sel ? sel.code : pickerClients.length}</span>
+          <span className="truncate">{demoMode ? "Demo" : sel ? sel.name : "All clients"}</span>
           <ChevronDown className="size-3.5 shrink-0 text-muted" />
         </button>
         <AnimatePresence>
@@ -301,16 +319,27 @@ function TopBar({ title, onOpenMenu }) {
               initial={{ opacity: 0, y: -4, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4, scale: 0.98 }} transition={{ duration: 0.16 }}
               className="absolute left-0 top-11 w-72 rounded-xl border border-fg/10 bg-raised p-1.5 shadow-pop backdrop-blur-xl"
             >
-              {[{ id: "all", name: "All clients", code: "ALL", cloud: `${clients.length} clients` }, ...clients].map((c) => (
-                <button key={c.id} onClick={() => { setScope(c.id); setScopeOpen(false); }} className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-fg/[0.06]">
+              {[{ id: "all", name: "All clients", code: "ALL", cloud: `${pickerClients.length} clients` }, ...pickerClients].map((c) => (
+                <button key={c.id} onClick={() => { setDemoMode(false); setScope(c.id); setScopeOpen(false); }} className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-fg/[0.06]">
                   <span className="grid size-7 place-items-center rounded-md bg-navy font-mono text-[10px] font-semibold text-white">{c.code}</span>
                   <span className="flex-1">
                     <span className="block text-[13px]">{c.name}</span>
                     <span className="block text-[11.5px] text-muted/70">{c.envs ? `${c.envs.length} environments · ${c.live ? `${c.connector.online} of ${c.connector.count}` : c.connector.status === "offline" ? "0 of 1" : "1 of 1"} connector online` : c.cloud}</span>
                   </span>
-                  {scope === c.id && <Check className="size-4 text-accent" />}
+                  {!demoMode && scope === c.id && <Check className="size-4 text-accent" />}
                 </button>
               ))}
+              {realLive && showDemo && (
+                <button onClick={() => { setDemoMode(true); setScope("parker"); setScopeOpen(false); }}
+                  className="mt-1 flex w-full items-center gap-3 border-t border-fg/[0.08] px-2.5 pt-2.5 pb-2 text-left hover:bg-fg/[0.06]">
+                  <span className="grid size-7 place-items-center rounded-md bg-apricot/20 font-mono text-[10px] font-semibold text-warn">DM</span>
+                  <span className="flex-1">
+                    <span className="flex items-center gap-2 text-[13px]">Demo <span className="rounded-full border border-apricot/40 bg-apricot/10 px-1.5 py-0.5 text-[10px] font-medium text-warn">Sample data</span></span>
+                    <span className="block text-[11.5px] text-muted/70">Explore every screen with sample data</span>
+                  </span>
+                  {demoMode && <Check className="size-4 text-accent" />}
+                </button>
+              )}
               {canAddCustomer && (
                 <button onClick={() => { setScopeOpen(false); setAddCustomerOpen(true); }}
                   className="mt-1 flex w-full items-center gap-2.5 border-t border-fg/[0.08] px-2.5 pt-2.5 pb-1.5 text-left text-[13px] font-medium text-accent hover:text-fg">
@@ -321,7 +350,7 @@ function TopBar({ title, onOpenMenu }) {
           )}
         </AnimatePresence>
       </div>
-      {canAddCustomer && <AddCustomerDrawer open={addCustomerOpen} onClose={() => setAddCustomerOpen(false)} onAdded={(c) => setScope(c.id)} />}
+      {canAddCustomer && <AddCustomerDrawer open={addCustomerOpen} onClose={() => setAddCustomerOpen(false)} onAdded={(c) => { setDemoMode(false); setScope(c.id); }} />}
 
       <button onClick={openPalette} aria-label="Search or jump to" className="group ml-auto flex size-9 shrink-0 items-center justify-center rounded-xl border border-fg/10 bg-fg/[0.035] text-left text-[13px] text-muted/70 transition hover:border-accent/30 hover:bg-fg/[0.06] hover:shadow-[0_0_0_4px_#00C6FF0f] sm:mx-auto sm:h-10 sm:w-full sm:max-w-[460px] sm:justify-start sm:gap-3 sm:px-3.5">
         <Search className="size-4 shrink-0 text-muted/80 group-hover:text-accent" />

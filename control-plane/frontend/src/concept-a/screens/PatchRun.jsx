@@ -47,8 +47,8 @@ export default function PatchRun({ open, onClose }) {
                 <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-accent">
                   {done ? "Finished" : paused ? "Paused after this step" : "Applying"} · <span className="font-mono normal-case tracking-normal">{changeRequest.key}</span>
                 </div>
-                <h2 className="mt-1 font-display text-[24px] font-extrabold leading-8">October 2026 CPU → Parker HCM DEV</h2>
-                <div className="text-[12.5px] text-muted/70">Run by Safi · started 12:00 AM EDT · elapsed <span className="tabular text-fg">{elapsed}</span> · 3 servers, one at a time</div>
+                <h2 className="mt-1 font-display text-[24px] font-extrabold leading-8">October 2026 CPU → Demo University HCM DEV</h2>
+                <div className="text-[12.5px] text-muted/70">Run by Taylor Kim · started 12:00 AM EDT · elapsed <span className="tabular text-fg">{elapsed}</span> · 3 servers, one at a time</div>
               </div>
               <div className="ml-auto flex items-center gap-2">
                 {!done && <Button icon={Pause} onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause after this step"}</Button>}

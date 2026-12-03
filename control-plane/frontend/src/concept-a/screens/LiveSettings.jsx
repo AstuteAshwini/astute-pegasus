@@ -26,8 +26,9 @@ export default function LiveSettings() {
 
 function ClientSettings({ client }) {
   const cid = client.id;
-  const { me } = useLive();
+  const { me, showDemo, setShowDemo } = useLive();
   const canEdit = me?.roleId !== "viewer";
+  const isAdmin = me?.roleId === "admin";
   const ps = useGet(`/api/clients/${cid}/patch-settings`);
   const [alarmRules, setAlarmRules] = useState(null);
   const [alarmRulesLoading, setAlarmRulesLoading] = useState(true);
@@ -59,6 +60,21 @@ function ClientSettings({ client }) {
         {ps.data && <div className="@6xl:col-span-2"><TargetsPanel cid={cid} s={ps.data} run={run} onSaved={ps.setData} /></div>}
         <div className="@6xl:col-span-2"><StartOrderPanel client={client} run={run} /></div>
         <div className="@6xl:col-span-2"><MailPanel run={run} /></div>
+        {isAdmin && (
+          <div className="@6xl:col-span-2">
+            <Panel>
+              <PanelHead icon={Settings2} title="General" meta="Browser preferences for this workspace" />
+              <div className="px-5 pb-5">
+                <Toggle
+                  on={showDemo}
+                  onChange={setShowDemo}
+                  label="Show the Demo customer"
+                  hint="Adds a sample-data Demo customer at the bottom of the customer picker. Stored in this browser."
+                />
+              </div>
+            </Panel>
+          </div>
+        )}
       </div>
     </div>
   );

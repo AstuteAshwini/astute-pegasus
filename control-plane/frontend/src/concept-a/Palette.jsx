@@ -30,7 +30,7 @@ export default function Palette({ open, onClose }) {
         { id: "a2", label: "Request approval for a patch", Icon: Zap, run: () => go("patching") },
         { id: "a3", label: "Add a person", Icon: Zap, run: () => go("people") },
         { id: "a4", label: "Give someone SSH access", Icon: Zap, run: () => go("access") },
-        ...(live ? [] : [{ id: "a5", label: "Console AI · Parker (parkeroci)", Icon: Zap, run: () => openConsoleAi() }]),
+        ...(live ? [] : [{ id: "a5", label: "Console AI · Demo University (demouoci)", Icon: Zap, run: () => openConsoleAi() }]),
         { id: "a6", label: "Add a connector", Icon: Zap, run: () => go("connectors") },
         { id: "a7", label: "Change approval settings (Jira)", Icon: Zap, run: () => go(live ? "integrations" : "settings") },
         ...(live ? [] : [{ id: "a8", label: "Sign-in screens", Icon: Zap, run: () => go("signin") }]),

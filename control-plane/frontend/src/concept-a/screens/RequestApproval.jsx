@@ -130,7 +130,7 @@ function TicketPreview({ picked, abbr, system, boot, block }) {
         <span className="text-[12px] font-medium text-muted/75">Preview · exactly what the approver sees</span>
       </div>
       <div className="space-y-3 px-4 py-3.5 text-[12px] leading-[18px]">
-        <div className="font-display text-[14px] font-bold text-navy">Patch Parker HCM DEV: {picked.map((p) => p.name.split(" ")[0]).join(", ")} (Oct 2026 CPU)</div>
+        <div className="font-display text-[14px] font-bold text-navy">Patch Demo University HCM DEV: {picked.map((p) => p.name.split(" ")[0]).join(", ")} (Oct 2026 CPU)</div>
         <div>
           <div className="mb-1 font-semibold text-navy">What will change</div>
           <table className="w-full text-[11.5px]">
@@ -149,8 +149,8 @@ function TicketPreview({ picked, abbr, system, boot, block }) {
 function Lifecycle({ phase, setPhase, ticket, system }) {
   const steps = [
     { k: "creating", label: `Creating the change in ${system === "jira" ? "Jira" : "ServiceNow"}`, done: `${ticket} created`, sub: "Description, CVEs, impact, backout and window filled in" },
-    { k: "waiting", label: "Waiting for approval", done: "Approved by Gopinath S.", sub: "Checked every 5 minutes · last check just now" },
-    { k: "approved", label: "Apply unlocks", done: "Apply unlocked for the window", sub: "Fri, Oct 30, 12:00–7:00 AM EDT · Safi is on shift" },
+    { k: "waiting", label: "Waiting for approval", done: "Approved by Alex M.", sub: "Checked every 5 minutes · last check just now" },
+    { k: "approved", label: "Apply unlocks", done: "Apply unlocked for the window", sub: "Fri, Oct 30, 12:00–7:00 AM EDT · Taylor Kim is on shift" },
   ];
   const order = ["creating", "waiting", "approved"];
   const at = order.indexOf(phase);
@@ -188,7 +188,7 @@ function Lifecycle({ phase, setPhase, ticket, system }) {
       {phase === "waiting" && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.4 }} className="mt-6 rounded-xl border border-dashed border-fg/15 p-4 text-center">
           <div className="text-[12px] text-muted/80">Demo only: in real life the approver acts in {system === "jira" ? "Jira" : "ServiceNow"}.</div>
-          <Button size="sm" className="mt-2.5" onClick={() => setPhase("approved")}>Simulate Gopinath approving</Button>
+          <Button size="sm" className="mt-2.5" onClick={() => setPhase("approved")}>Simulate Alex approving</Button>
         </motion.div>
       )}
     </motion.div>
