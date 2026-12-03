@@ -18,7 +18,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Phase checklist
 
-- [ ] R. Retire the old interface: `/` → `/next/`, old page at `/classic/` (backend done) · new app: invite links, add customer, CSV inventory (frontend)
+- [x] R. Retire the old interface: `/` → `/next/`, old page at `/classic/` (backend done) · new app: invite links, add customer, CSV inventory (`2e755c6`, frontend)
 
 - [ ] P1. Google sign-in lands in the new app (contract: P1)
   - [x] backend (00f5a4b) · [x] frontend (bc6ba57)
@@ -150,6 +150,7 @@ Both branches start from `integration` and merge back into it; nobody pushes to 
 
 ## Frontend notes (Gemini)
 
+- Part 1 landed (`2e755c6`): `SignIn.jsx` & `App.jsx` handle `?invite=<token>` (`GET/POST /api/invite`) with password + confirm validation and prefilled sign-in; `AddCustomerDrawer.jsx` adds staff-admin customer creation (`POST /api/clients`) in TopBar & Fleet customer pickers and empty state; `LiveAddServers.jsx` adds `"Import CSV (replaces all servers)"` (`PUT /api/clients/<cid>/inventory`) with file picker, confirm dialog, and line-by-line validation errors.
 - P1–P3 landed (`bc6ba57`): `SignIn.jsx` handles `sso_error`, `password_signin: "admins"`, and Google "G" SVG button (added 4-colour `GOOGLE_G` exception for `SignIn.jsx` in `brand-lint.mjs`); `LiveSettings.jsx` & `LiveMonitoring.jsx` add per-env alarm overrides, automatic alarm ticket settings, ticket links/`ticket_error`, and `Create ticket`; `EnvDrawer.jsx`, `LivePatching.jsx`, & `JobConsole.jsx` add the OCI volume Backups tab and `volumes.backup` patch step.
 - Disk usage polish (`ce2d336`): `MetricChart.jsx` (`HostMetricsGrid`) keeps the Disk mount `<select>` (`!w-[92px]`) and used-% pill on a single `h-8` row matching Memory's header height, and alternates multi-threshold labels left/right (`warn 85%` on left, `crit 95%` on right) so they never overlap.
 - All-at-once monitoring layout (`a480344`): `LiveMonitoring.jsx` and `EnvDrawer.jsx` (`LiveMonitoringTab`) now render all five host metric panels simultaneously (CPU usage 280px desktop, Memory, Disk usage with mount dropdown & 85%/95% lines, Disk activity with Throughput/IOPS toggle, and Network traffic) via `HostMetricsGrid` (`useGet` per metric in parallel), with a Server dropdown + range selector synced to `#/monitoring?host=...&range=...`.
