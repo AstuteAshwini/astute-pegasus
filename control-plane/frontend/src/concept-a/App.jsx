@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect } from "rea
 import { motion, AnimatePresence } from "motion/react";
 import {
   Radar, Server, ShieldCheck, Activity, KeyRound, CalendarClock, Blocks, Users, ScrollText,
-  Search, Bell, ChevronDown, LayoutGrid, Globe2, PanelRightOpen, Check, Cable, Settings2, UserCog, LogOut, KeyRound as KeyIcon, Sun, Moon, FlaskConical, Loader2, Menu, X,
+  Search, Bell, ChevronDown, LayoutGrid, Globe2, PanelRightOpen, Check, Cable, Settings2, UserCog, LogOut, KeyRound as KeyIcon, Sun, Moon, FlaskConical, Loader2, Menu, X, Plus,
 } from "lucide-react";
 import { AstuteLogo } from "../shared/Logo.jsx";
 import { cx, useHashRoute, useKey, useAgentTurns } from "../shared/ui.jsx";
@@ -25,6 +25,7 @@ import Connectors from "./screens/Connectors.jsx";
 import Settings from "./screens/Settings.jsx";
 import SignIn from "./screens/SignIn.jsx";
 import ConsoleAi from "./parts/ConsoleAi.jsx";
+import AddCustomerDrawer from "./parts/AddCustomerDrawer.jsx";
 
 export const NAV = [
   { id: "home", label: "Mission Control", icon: Radar, el: Home, live: true },
@@ -70,8 +71,9 @@ export default function App() {
 
   const shell = { route, go, agentOpen, setAgentOpen, askAgent, scope, setScope, openPalette: () => setPaletteOpen(true), openConsoleAi: () => setConsoleAi(true), theme, setTheme, working: agentState.turns.some((t) => !t.answering) };
   const Screen = current.el;
+  const hasInvite = new URLSearchParams(window.location.search).has("invite");
   if (L.live && !L.session) return <Loading />;
-  if (page === "signin" || (L.live && (!L.session.auth || L.session.must_change_password))) return <SignIn />;
+  if (page === "signin" || (L.live && (hasInvite || !L.session.auth || L.session.must_change_password))) return <SignIn />;
 
   return (
     <Ctx.Provider value={shell}>
@@ -270,9 +272,11 @@ function useClock(live) {
 
 function TopBar({ title, onOpenMenu }) {
   const { agentOpen, setAgentOpen, scope, setScope, openPalette, theme, setTheme, working } = useShell();
-  const { clients, live } = useLive();
+  const { clients, live, me } = useLive();
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [addCustomerOpen, setAddCustomerOpen] = useState(false);
   const sel = clients.find((c) => c.id === scope);
+  const canAddCustomer = live && me?.roleId === "admin" && !me?.clientId;
   const clock = useClock(live);
   return (
     <header className="@container relative z-20 flex h-16 shrink-0 items-center gap-2 border-b border-line bg-[#003C5133] px-3 backdrop-blur-xl sm:gap-4 sm:px-6 day:bg-white day:backdrop-blur-none">
@@ -307,10 +311,17 @@ function TopBar({ title, onOpenMenu }) {
                   {scope === c.id && <Check className="size-4 text-accent" />}
                 </button>
               ))}
+              {canAddCustomer && (
+                <button onClick={() => { setScopeOpen(false); setAddCustomerOpen(true); }}
+                  className="mt-1 flex w-full items-center gap-2.5 border-t border-fg/[0.08] px-2.5 pt-2.5 pb-1.5 text-left text-[13px] font-medium text-accent hover:text-fg">
+                  <Plus className="size-4" />Add customer
+                </button>
+              )}
             </motion.div>
           )}
         </AnimatePresence>
       </div>
+      {canAddCustomer && <AddCustomerDrawer open={addCustomerOpen} onClose={() => setAddCustomerOpen(false)} onAdded={(c) => setScope(c.id)} />}
 
       <button onClick={openPalette} aria-label="Search or jump to" className="group ml-auto flex size-9 shrink-0 items-center justify-center rounded-xl border border-fg/10 bg-fg/[0.035] text-left text-[13px] text-muted/70 transition hover:border-accent/30 hover:bg-fg/[0.06] hover:shadow-[0_0_0_4px_#00C6FF0f] sm:mx-auto sm:h-10 sm:w-full sm:max-w-[460px] sm:justify-start sm:gap-3 sm:px-3.5">
         <Search className="size-4 shrink-0 text-muted/80 group-hover:text-accent" />

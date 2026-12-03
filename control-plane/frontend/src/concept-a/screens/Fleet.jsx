@@ -9,6 +9,7 @@ import { cx, AnimatedNumber } from "../../shared/ui.jsx";
 import { removedEnvs, changeRequest } from "../../shared/data.js";
 import { useLive, ago } from "../../api/live.jsx";
 import LiveAddServers from "../parts/LiveAddServers.jsx";
+import AddCustomerDrawer from "../parts/AddCustomerDrawer.jsx";
 import { get as apiGet, post as apiPost, api as apiCall } from "../../api/client.js";
 const del = (path, body) => apiCall(path, { method: "DELETE", body });
 import { Panel, PanelHead, Button, Pill, PageHeader, Segmented, StateDot, STATE_LABEL, TierTag, Drawer, Field, inputCls, Confirm, ease, Sparkle, Avatar } from "../kit.jsx";
@@ -27,7 +28,9 @@ const FILTERS = [
 // carousel. Deep links: #/fleet/<client>/<env>?ticket=<key> opens that environment, as Jira emails do.
 export default function Fleet() {
   const { scope, setScope, route, go, openConsoleAi } = useShell();
-  const { clients, allEnvs, live, run, checkAll, loading, refresh } = useLive();
+  const { clients, allEnvs, live, run, checkAll, loading, refresh, me } = useLive();
+  const canAddCustomer = live && me?.roleId === "admin" && !me?.clientId;
+  const [addCustomerOpen, setAddCustomerOpen] = useState(false);
   const [notice, setNotice] = useState(null);
   const [removeEnv, setRemoveEnv] = useState(null);
   const [removedTick, setRemovedTick] = useState(0);
@@ -124,7 +127,14 @@ export default function Fleet() {
         </div>
       )}
 
-      <CustomerPicker scope={scope} onPick={pick} />
+      <CustomerPicker scope={scope} onPick={pick} canAddCustomer={canAddCustomer} onAddCustomer={() => setAddCustomerOpen(true)} />
+      {live && !clients.length && !loading && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-fg/15 px-5 py-6 text-[13px] text-muted/85">
+          <span>No customers yet.</span>
+          {canAddCustomer && <Button variant="primary" size="sm" icon={Plus} onClick={() => setAddCustomerOpen(true)}>Add customer</Button>}
+        </div>
+      )}
+      {canAddCustomer && <AddCustomerDrawer open={addCustomerOpen} onClose={() => setAddCustomerOpen(false)} onAdded={(c) => pick(c.id)} />}
 
       {one && (one.live ? <LiveSummary c={one} /> : <CustomerSummary c={one} onOci={() => setOci(true)} onOpenEnv={(id) => go(envLink(one.id, id))} />)}
 
@@ -198,7 +208,7 @@ export default function Fleet() {
 }
 
 // ── Customer filter: a searchable dropdown, so it scales to many customers ───────────────────────
-function CustomerPicker({ scope, onPick }) {
+function CustomerPicker({ scope, onPick, canAddCustomer, onAddCustomer }) {
   const { clients } = useLive();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -254,6 +264,12 @@ function CustomerPicker({ scope, onPick }) {
               <Users2 className="size-4" />All customers<span className="text-[11px] text-muted/60">cross-customer view for leads</span>
               {scope === "all" && <Check className="ml-auto size-4 text-accent day:text-teal" />}
             </button>
+            {canAddCustomer && (
+              <button onClick={() => { setOpen(false); setQ(""); onAddCustomer?.(); }}
+                className="flex w-full items-center gap-2.5 border-t border-fg/[0.08] px-4 py-3 text-left text-[13px] font-medium text-accent hover:bg-fg/[0.04]">
+                <Plus className="size-4" />Add customer
+              </button>
+            )}
           </motion.div>
         </>}
       </AnimatePresence>
