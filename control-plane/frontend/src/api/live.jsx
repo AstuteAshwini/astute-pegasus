@@ -110,6 +110,21 @@ export function LiveProvider({ children }) {
   const [clients, setClients] = useState(LIVE ? [] : sample.clients);
   const [loading, setLoading] = useState(LIVE);
   const [error, setError] = useState(null);
+  const [demoMode, setDemoModeState] = useState(() => {
+    try { return LIVE && localStorage.getItem("pegasus.demoMode") === "1"; } catch { return false; }
+  });
+  const [showDemo, setShowDemoState] = useState(() => {
+    try { return localStorage.getItem("pegasus.showDemo") !== "0"; } catch { return true; }
+  });
+  const setDemoMode = useCallback((v) => {
+    setDemoModeState(!!v);
+    try { localStorage.setItem("pegasus.demoMode", v ? "1" : "0"); } catch {}
+  }, []);
+  const setShowDemo = useCallback((v) => {
+    setShowDemoState(!!v);
+    try { localStorage.setItem("pegasus.showDemo", v ? "1" : "0"); } catch {}
+    if (!v) setDemoMode(false);
+  }, [setDemoMode]);
   const alive = useRef(true);
 
   const loadSession = useCallback(async () => {
@@ -178,14 +193,27 @@ export function LiveProvider({ children }) {
   }, [loadSession]);
 
   const value = useMemo(() => {
-    const allEnvs = clients.flatMap((c) => c.envs.map((e) => ({ ...e, client: c.name, clientId: c.id, cloud: c.cloud })));
+    const effectiveLive = LIVE && !demoMode;
+    const activeClients = effectiveLive ? clients : sample.clients;
+    const allEnvs = activeClients.flatMap((c) => c.envs.map((e) => ({ ...e, client: c.name, clientId: c.id, cloud: c.cloud })));
     return {
-      live: LIVE, session, loading, error, clients, allEnvs,
+      live: effectiveLive,
+      realLive: LIVE,
+      demoMode: LIVE && demoMode,
+      setDemoMode,
+      showDemo,
+      setShowDemo,
+      session,
+      loading: effectiveLive ? loading : false,
+      error: effectiveLive ? error : null,
+      clients: activeClients,
+      realClients: clients,
+      allEnvs,
       me: LIVE ? (session?.user ? mapMe(session) : null) : sample.me,
       signingKey: LIVE ? (session?.signing_key || "") : sample.signingKey,
       refresh: loadClients, reloadSession: loadSession, run, checkAll, signOut,
     };
-  }, [session, loading, error, clients, loadClients, loadSession, run, checkAll, signOut]);
+  }, [session, loading, error, clients, demoMode, setDemoMode, showDemo, setShowDemo, loadClients, loadSession, run, checkAll, signOut]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

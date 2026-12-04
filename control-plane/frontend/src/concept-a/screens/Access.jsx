@@ -100,7 +100,7 @@ function RequestCard({ r, i }) {
             )}
             {state === "applying" && <motion.span key="a" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-1.5 text-accent"><Loader2 className="size-3.5 animate-spin" />Adding to {r.hosts} hosts…</motion.span>}
             {state === "done" && <motion.span key="d" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}><Pill tone="cyan" icon={Check}>Approved by you · added</Pill></motion.span>}
-            {state === "approved" && <span className="flex items-center gap-2"><Pill tone="teal" icon={Check}>Approved by Kanchan S. · removed from 17 hosts</Pill><button className="flex items-center gap-1 text-accent hover:underline"><TerminalSquare className="size-3" />Job</button></span>}
+            {state === "approved" && <span className="flex items-center gap-2"><Pill tone="teal" icon={Check}>Approved by Morgan D. · removed from 17 hosts</Pill><button className="flex items-center gap-1 text-accent hover:underline"><TerminalSquare className="size-3" />Job</button></span>}
           </AnimatePresence>
         </span>
       </div>
@@ -127,11 +127,11 @@ function GiveAccess({ open, onClose }) {
             </motion.div>
           )}
         </AnimatePresence>
-        <Field label="Note (who and why)"><input defaultValue="Mohammed Jiyash, DBA support for the HCM TST refresh" className={inputCls} /></Field>
+        <Field label="Note (who and why)"><input defaultValue="Sam Lee, DBA support for the HCM TST refresh" className={inputCls} /></Field>
         <div>
           <div className="mb-1.5 text-[12px] font-medium text-muted">Environments</div>
           <div className="flex flex-wrap gap-2">
-            {["Parker · HCM DEV", "Parker · HCM TST", "Parker · HCM PRD", "Parker · CS DEV"].map((e, i) => (
+            {["Demo University · HCM DEV", "Demo University · HCM TST", "Demo University · HCM PRD", "Demo University · CS DEV"].map((e, i) => (
               <span key={e} className={cx("rounded-lg border px-2.5 py-1.5 text-[12px]", i === 1 ? "border-accent/50 bg-accent/10 text-fg" : "border-fg/10 bg-fg/[0.03] text-muted")}>{i === 1 && <Check className="mr-1 inline size-3 text-accent" />}{e}</span>
             ))}
           </div>
