@@ -810,7 +810,7 @@ function RemovalRequest({ open, env, x, onClose, onDone }) {
   const [sent, setSent] = useState(false);
   useEffect(() => { if (open) { setStep(0); setReason(""); setDetail(""); setTicket(""); setApprover(""); setTyped(""); setSent(false); } }, [open]);
   if (!env) return null;
-  const approvers = people.filter((p) => p.name && !/Arvind/.test(p.name)).slice(0, 4);
+  const approvers = people.filter((p) => p.name && !/Casey Brooks/.test(p.name)).slice(0, 4);
   const prefix = env.clientId === "parker" ? "PSADMIN" : env.clientId === "northwind" ? "NWOPS" : env.clientId === "cascade" ? "CHG" : "SCIT";
   const ok = [reason && (reason !== "Other" || detail.trim()), /^[A-Z]+-?\d+$/.test(ticket.trim()), !!approver, typed.trim() === env.name][step];
   return createPortal(
@@ -906,11 +906,11 @@ function JiraEmail({ open, env, j, onClose }) {
           <motion.div onMouseDown={(e) => e.stopPropagation()} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
             data-theme="day" className="w-full max-w-[560px] overflow-hidden rounded-2xl border border-silver bg-white text-navy shadow-pop">
             <div className="border-b border-mist bg-mist px-5 py-3 text-[12px]">
-              <div><b className="font-medium">From:</b> Jira &lt;jira@astute.atlassian.net&gt;</div>
+              <div><b className="font-medium">From:</b> Jira &lt;jira@demo.atlassian.example&gt;</div>
               <div><b className="font-medium">Subject:</b> [JIRA] ({j.key}) {j.title} · {env.client} {env.name} · {TICKET_LABEL[j.status]}</div>
             </div>
             <div className="space-y-3 px-5 py-5 text-[13px] leading-[20px]">
-              <p><b className="font-medium">Gopinath Samraj</b> changed the status of <span className="font-mono text-teal">{j.key}</span> to <b className="font-medium">{TICKET_LABEL[j.status]}</b>.</p>
+              <p><b className="font-medium">Alex Morgan</b> changed the status of <span className="font-mono text-teal">{j.key}</span> to <b className="font-medium">{TICKET_LABEL[j.status]}</b>.</p>
               <p className="text-navy/80">Window: tonight 12:00–7:00 AM EDT · Environment: {env.client} {env.name} · Components: Oracle Linux, WebLogic, JDK, Tuxedo</p>
               <div className="rounded-xl border border-teal/30 bg-[linear-gradient(160deg,#FFFFFF,#E6F4F1)] p-4">
                 <div className="text-[12px] text-navy/80">Added by Pegasus to every change ticket</div>

@@ -9,6 +9,7 @@ import { cx, AnimatedNumber } from "../../shared/ui.jsx";
 import { removedEnvs, changeRequest } from "../../shared/data.js";
 import { useLive, ago } from "../../api/live.jsx";
 import LiveAddServers from "../parts/LiveAddServers.jsx";
+import AddCustomerDrawer from "../parts/AddCustomerDrawer.jsx";
 import { get as apiGet, post as apiPost, api as apiCall } from "../../api/client.js";
 const del = (path, body) => apiCall(path, { method: "DELETE", body });
 import { Panel, PanelHead, Button, Pill, PageHeader, Segmented, StateDot, STATE_LABEL, TierTag, Drawer, Field, inputCls, Confirm, ease, Sparkle, Avatar } from "../kit.jsx";
@@ -27,7 +28,9 @@ const FILTERS = [
 // carousel. Deep links: #/fleet/<client>/<env>?ticket=<key> opens that environment, as Jira emails do.
 export default function Fleet() {
   const { scope, setScope, route, go, openConsoleAi } = useShell();
-  const { clients, allEnvs, live, run, checkAll, loading, refresh } = useLive();
+  const { clients, allEnvs, live, realLive, setDemoMode, run, checkAll, loading, refresh, me } = useLive();
+  const canAddCustomer = realLive && me?.roleId === "admin" && !me?.clientId;
+  const [addCustomerOpen, setAddCustomerOpen] = useState(false);
   const [notice, setNotice] = useState(null);
   const [removeEnv, setRemoveEnv] = useState(null);
   const [removedTick, setRemovedTick] = useState(0);
@@ -58,7 +61,11 @@ export default function Fleet() {
   }, [linkEnv, linkClient, allEnvs]);
   const base = scope === "all" ? "fleet" : `fleet/${scope}`;
   const openEnv = (c, e) => go(envLink(c.id, e.id));
-  const pick = (id) => { setScope(id); go(id === "all" ? "fleet" : `fleet/${id}`); };
+  const pick = (id) => {
+    if (id === "__demo__") { setDemoMode(true); setScope("parker"); go("fleet/parker"); return; }
+    if (realLive) setDemoMode(false);
+    setScope(id); go(id === "all" ? "fleet" : `fleet/${id}`);
+  };
 
   const pass = (e) =>
     (filter === "all" || (filter === "prd" && e.tier === "PRD") || (filter === "behind" && e.behind > 0) || (filter === "stopped" && (e.state === "stopped" || e.state === "unknown"))) &&
@@ -124,7 +131,14 @@ export default function Fleet() {
         </div>
       )}
 
-      <CustomerPicker scope={scope} onPick={pick} />
+      <CustomerPicker scope={scope} onPick={pick} canAddCustomer={canAddCustomer} onAddCustomer={() => setAddCustomerOpen(true)} />
+      {live && !clients.length && !loading && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-fg/15 px-5 py-6 text-[13px] text-muted/85">
+          <span>No customers yet.</span>
+          {canAddCustomer && <Button variant="primary" size="sm" icon={Plus} onClick={() => setAddCustomerOpen(true)}>Add customer</Button>}
+        </div>
+      )}
+      {canAddCustomer && <AddCustomerDrawer open={addCustomerOpen} onClose={() => setAddCustomerOpen(false)} onAdded={(c) => pick(c.id)} />}
 
       {one && (one.live ? <LiveSummary c={one} /> : <CustomerSummary c={one} onOci={() => setOci(true)} onOpenEnv={(id) => go(envLink(one.id, id))} />)}
 
@@ -175,7 +189,7 @@ export default function Fleet() {
         ))}
         {removedEnvs.map((r) => (
           <div key={r.env} className="flex items-center gap-4 border-t border-fg/[0.06] px-5 py-3 text-[12.5px]">
-            <span><b className="font-medium text-fg">Parker · {r.env}</b><span className="block text-muted/80">{r.domains} domains, {r.schedules} schedule · removed by {r.by} {r.when} · PSADMIN-858, approved by Gopinath</span></span>
+            <span><b className="font-medium text-fg">Demo University · {r.env}</b><span className="block text-muted/80">{r.domains} domains, {r.schedules} schedule · removed by {r.by} {r.when} · PSADMIN-858, approved by Alex</span></span>
             <span className="flex min-w-40 flex-col gap-1">
               <span className="text-[11.5px] text-muted/80">27 of 30 days left · until {r.until}</span>
               <span className="h-1.5 overflow-hidden rounded-full bg-fg/[0.06]"><span className="block h-full rounded-full bg-teal" style={{ width: "90%" }} /></span>
@@ -198,12 +212,13 @@ export default function Fleet() {
 }
 
 // ── Customer filter: a searchable dropdown, so it scales to many customers ───────────────────────
-function CustomerPicker({ scope, onPick }) {
-  const { clients } = useLive();
+function CustomerPicker({ scope, onPick, canAddCustomer, onAddCustomer }) {
+  const { clients, realClients, realLive, demoMode, showDemo } = useLive();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
-  const sel = clients.find((c) => c.id === scope);
-  const list = clients.filter((c) => !q || `${c.name} ${c.code} ${c.cloud} ${c.region}`.toLowerCase().includes(q.toLowerCase()));
+  const pickerList = realLive ? realClients : clients;
+  const sel = demoMode ? null : pickerList.find((c) => c.id === scope);
+  const list = pickerList.filter((c) => !q || `${c.name} ${c.code} ${c.cloud} ${c.region}`.toLowerCase().includes(q.toLowerCase()));
   const choose = (id) => { onPick(id); setOpen(false); setQ(""); };
   const dot = (c) => <span className={cx("size-1.5 shrink-0 rounded-full", c.connector.status === "online" ? "bg-accent" : c.connector.status === "update" ? "bg-apricot" : "border border-muted")} />;
   return (
@@ -250,10 +265,25 @@ function CustomerPicker({ scope, onPick }) {
               })}
               {!list.length && <div className="px-3 py-4 text-center text-[12.5px] text-muted/75">No customer matches “{q}”</div>}
             </div>
-            <button onClick={() => choose("all")} className={cx("flex w-full items-center gap-2.5 border-t border-fg/[0.08] px-4 py-3 text-left text-[13px] hover:bg-fg/[0.04]", scope === "all" ? "text-fg" : "text-muted")}>
+            <button onClick={() => choose("all")} className={cx("flex w-full items-center gap-2.5 border-t border-fg/[0.08] px-4 py-3 text-left text-[13px] hover:bg-fg/[0.04]", !demoMode && scope === "all" ? "text-fg" : "text-muted")}>
               <Users2 className="size-4" />All customers<span className="text-[11px] text-muted/60">cross-customer view for leads</span>
-              {scope === "all" && <Check className="ml-auto size-4 text-accent day:text-teal" />}
+              {!demoMode && scope === "all" && <Check className="ml-auto size-4 text-accent day:text-teal" />}
             </button>
+            {realLive && showDemo && (
+              <button onClick={() => choose("__demo__")}
+                className="flex w-full items-center gap-2.5 border-t border-fg/[0.08] px-4 py-3 text-left text-[13px] hover:bg-fg/[0.04]">
+                <span className="grid size-6 place-items-center rounded bg-apricot/20 font-mono text-[9.5px] font-semibold text-warn">DM</span>
+                <span className="text-fg">Demo</span>
+                <span className="rounded-full border border-apricot/40 bg-apricot/10 px-1.5 py-0.5 text-[10px] font-medium text-warn">Sample data</span>
+                {demoMode && <Check className="ml-auto size-4 text-accent day:text-teal" />}
+              </button>
+            )}
+            {canAddCustomer && (
+              <button onClick={() => { setOpen(false); setQ(""); onAddCustomer?.(); }}
+                className="flex w-full items-center gap-2.5 border-t border-fg/[0.08] px-4 py-3 text-left text-[13px] font-medium text-accent hover:bg-fg/[0.04]">
+                <Plus className="size-4" />Add customer
+              </button>
+            )}
           </motion.div>
         </>}
       </AnimatePresence>
@@ -298,7 +328,7 @@ function CustomerSummary({ c, onOci, onOpenEnv }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {c.id === "parker" && <Button size="sm" variant="cyan" icon={Sparkle} onClick={() => askAgent("Clean up /u01 on pkhdevapp01")}>Clean up /u01 on pkhdevapp01</Button>}
+            {c.id === "parker" && <Button size="sm" variant="cyan" icon={Sparkle} onClick={() => askAgent("Clean up /u01 on dmudevapp01")}>Clean up /u01 on dmudevapp01</Button>}
             <Button size="sm" onClick={() => setAgentOpen(true)}>Open the agent</Button>
             <span className="ml-auto">{live
               ? <button onClick={onOci} className="flex items-center gap-1.5 rounded-full border border-teal/40 bg-teal/10 px-2.5 py-1 text-[11.5px] text-fg hover:border-teal day:bg-white"><Radio className="size-3 text-accent" />Live from OCI · synced {live.synced}</button>
@@ -625,10 +655,10 @@ function Mini({ label, children }) {
   );
 }
 
-// ── Connect OCI for live data (Parker first): authenticate with OCIDs and an API key ─────────────
+// ── Connect OCI for live data (Demo University first): authenticate with OCIDs and an API key ─────────────
 const OCI_STEPS = [
   "Signing the request with API key 4f:9a:21:…:c8:0e",
-  "Tenancy found · parkeroci (us-ashburn-1)",
+  "Tenancy found · demouoci (us-ashburn-1)",
   "Compartment PeopleSoft · 17 compute instances, 17 boot volumes, 15 block volumes",
   "Monitoring: oci_computeagent metrics readable · Connector Hub stream pegasus-metrics",
 ];
@@ -682,8 +712,8 @@ function Discover({ open, onClose }) {
   const [csv, setCsv] = useState(false);
   const go = () => { setPhase("scanning"); setTimeout(() => setPhase("done"), 1800); };
   const found = [
-    { ip: "10.0.4.21", host: "pkhuatweb01", owner: "psadm2", fp: "SHA256:8vQe…nT2w", domains: ["web · peoplesoft"] },
-    { ip: "10.0.4.22", host: "pkhuatapp01", owner: "psadm2", fp: "SHA256:Hq3k…Zp7c", domains: ["app · HCMUAT", "prcs · PSUNX"] },
+    { ip: "10.0.4.21", host: "dmuuatweb01", owner: "psadm2", fp: "SHA256:8vQe…nT2w", domains: ["web · peoplesoft"] },
+    { ip: "10.0.4.22", host: "dmuuatapp01", owner: "psadm2", fp: "SHA256:Hq3k…Zp7c", domains: ["app · HCMUAT", "prcs · PSUNX"] },
   ];
   return (
     <Drawer open={open} onClose={() => { onClose(); setPhase("form"); setTrusted(false); }} width={620} eyebrow="Add servers" title="Discover from IP addresses"

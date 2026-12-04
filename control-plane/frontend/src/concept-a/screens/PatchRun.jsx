@@ -47,8 +47,8 @@ export default function PatchRun({ open, onClose }) {
                 <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-accent">
                   {done ? "Finished" : paused ? "Paused after this step" : "Applying"} · <span className="font-mono normal-case tracking-normal">{changeRequest.key}</span>
                 </div>
-                <h2 className="mt-1 font-display text-[24px] font-extrabold leading-8">October 2026 CPU → Parker HCM DEV</h2>
-                <div className="text-[12.5px] text-muted/70">Run by Safi · started 12:00 AM EDT · elapsed <span className="tabular text-fg">{elapsed}</span> · 3 servers, one at a time</div>
+                <h2 className="mt-1 font-display text-[24px] font-extrabold leading-8">October 2026 CPU → Demo University HCM DEV</h2>
+                <div className="text-[12.5px] text-muted/70">Run by Taylor Kim · started 12:00 AM EDT · elapsed <span className="tabular text-fg">{elapsed}</span> · 3 servers, one at a time</div>
               </div>
               <div className="ml-auto flex items-center gap-2">
                 {!done && <Button icon={Pause} onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause after this step"}</Button>}
@@ -80,7 +80,7 @@ export default function PatchRun({ open, onClose }) {
                 })}
               </ol>
               <div className="flex min-h-0 flex-col border-l border-fg/[0.07] bg-[linear-gradient(180deg,#0B89A11a,#003C5100)]">
-                <div className="flex items-center gap-2 px-5 py-3 text-[12px] text-muted/70"><TerminalSquare className="size-4 text-accent" />Live output · pkr-conn-01<span className="ml-auto font-mono text-[11px] text-muted/70">signed job 7f3c</span></div>
+                <div className="flex items-center gap-2 px-5 py-3 text-[12px] text-muted/70"><TerminalSquare className="size-4 text-accent" />Live output · dmu-conn-01<span className="ml-auto font-mono text-[11px] text-muted/70">signed job 7f3c</span></div>
                 <div ref={logRef} data-theme="night" className="mx-5 mb-5 min-h-0 flex-1 overflow-y-auto rounded-xl border border-fg/[0.07] bg-term p-4 font-mono text-[12px] leading-[20px]">
                   {lines.map((l, i) => (
                     <motion.div key={i} initial={{ opacity: 0, x: -4 }} animate={{ opacity: 1, x: 0 }} className={cx(/verified|AVAILABLE|ok$|Complete|running|Done/.test(l) ? "text-accent" : "text-muted/80")}>

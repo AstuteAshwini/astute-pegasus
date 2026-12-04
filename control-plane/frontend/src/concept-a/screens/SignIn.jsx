@@ -5,7 +5,7 @@ import qrcode from "qrcode-generator";
 import { AstuteLogo, APattern } from "../../shared/Logo.jsx";
 import { cx } from "../../shared/ui.jsx";
 import { Button, Field, inputCls, ease } from "../kit.jsx";
-import { post } from "../../api/client.js";
+import { post, get } from "../../api/client.js";
 import { useLive } from "../../api/live.jsx";
 
 const DEMO_CODES = ["7KQ2-M9XD", "P4TR-8WZN", "J2VH-6QKC", "R8LB-3TYF", "N5DE-9GXA", "W3MC-7PHU", "B6ZK-2RJQ", "H9FT-4VNE", "Q2XW-8LDM", "C7NP-5KAS"];
@@ -19,30 +19,53 @@ export default function SignIn() {
   const day = document.documentElement.dataset.theme === "day";
   const nextRoute = new URLSearchParams(window.location.hash.split("?").slice(1).join("?")).get("next");
 
-  const initial = !live ? "password" : session?.setup_needed ? "setup-admin" : session?.must_change_password ? "change" : "password";
+  const initialInvite = useMemo(() => new URLSearchParams(window.location.search).get("invite") || "", []);
+  const [inviteToken, setInviteToken] = useState(initialInvite);
+  const [inviteInfo, setInviteInfo] = useState(null); // { email, name }
+  const [inviteLoading, setInviteLoading] = useState(!!initialInvite);
+
+  const initial = !live ? "password" : initialInvite ? "invite" : session?.setup_needed ? "setup-admin" : session?.must_change_password ? "change" : "password";
   const [step, setStep] = useState(initial);
-  useEffect(() => { setStep(initial); }, [initial]);
+  useEffect(() => { if (!inviteToken) setStep(initial); }, [initial, inviteToken]);
   const [first, setFirst] = useState(false); // demo only
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
-  const [f, setF] = useState({ email: "", password: "", name: "", setupPassword: "", code: "", current: "", newPw: "" });
+  const [f, setF] = useState({ email: "", password: "", confirmPw: "", name: "", setupPassword: "", code: "", current: "", newPw: "" });
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const [enroll, setEnroll] = useState(null); // { secret, uri }
   const [codes, setCodes] = useState(DEMO_CODES);
   const [copied, setCopied] = useState(false);
   const [showAdminPw, setShowAdminPw] = useState(false);
 
+  const clearQueryParam = (param) => {
+    const qs = new URLSearchParams(window.location.search);
+    if (!qs.has(param)) return;
+    qs.delete(param);
+    const s = qs.toString();
+    window.history.replaceState(null, "", window.location.pathname + (s ? `?${s}` : "") + window.location.hash);
+  };
+
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search);
     const ssoErr = qs.get("sso_error");
     if (ssoErr) {
       setErr(ssoErr);
-      qs.delete("sso_error");
-      const s = qs.toString();
-      window.history.replaceState(null, "", window.location.pathname + (s ? `?${s}` : "") + window.location.hash);
+      clearQueryParam("sso_error");
     }
   }, []);
+
+  useEffect(() => {
+    if (!live || !inviteToken) { setInviteLoading(false); return; }
+    let stop = false;
+    setInviteLoading(true);
+    setErr("");
+    get(`/api/invite?token=${encodeURIComponent(inviteToken)}`)
+      .then((d) => { if (!stop) setInviteInfo(d); })
+      .catch((e) => { if (!stop) { setErr(e.message); setInviteInfo(null); } })
+      .finally(() => { if (!stop) setInviteLoading(false); });
+    return () => { stop = true; };
+  }, [live, inviteToken]);
 
   const finish = async () => {
     if (live) await reloadSession();
@@ -65,6 +88,19 @@ export default function SignIn() {
       if (step === "setup") return setStep("recovery");
       return finish();
     }
+    if (step === "invite") return call(async () => {
+      if (f.password.length < 12) throw new Error("Choose a password of at least 12 characters.");
+      if (f.password !== f.confirmPw) throw new Error("Those two passwords don't match.");
+      const r = await post("/api/invite", { token: inviteToken, password: f.password });
+      clearQueryParam("invite");
+      setInviteToken("");
+      setInviteInfo(null);
+      setF((x) => ({ ...x, email: r.email || inviteInfo?.email || "", password: "", confirmPw: "" }));
+      setNote("Password saved. Sign in to set up your authenticator app.");
+      setShowAdminPw(true);
+      await reloadSession();
+      setStep("password");
+    });
     if (step === "setup-admin") return call(async () => {
       await post("/api/setup", { setup_password: f.setupPassword, name: f.name, email: f.email, password: f.password });
       setNote("Account created. Sign in to set up your authenticator app.");
@@ -99,7 +135,7 @@ export default function SignIn() {
   };
 
   const shownSteps = live
-    ? (step === "setup-admin" ? ["setup-admin"] : step === "change" ? ["change"] : enroll ? ["password", "setup", "recovery"] : ["password", "code"])
+    ? (step === "invite" ? ["invite"] : step === "setup-admin" ? ["setup-admin"] : step === "change" ? ["change"] : enroll ? ["password", "setup", "recovery"] : ["password", "code"])
     : ["password", "code", "setup", "recovery"].filter((s) => first || (s !== "setup" && s !== "recovery"));
   const at = shownSteps.indexOf(step);
 
@@ -125,6 +161,28 @@ export default function SignIn() {
           {note && !err && <p className="mb-4 rounded-lg border border-accent/30 bg-accent/[0.06] px-3 py-2 text-[12.5px] text-fg">{note}</p>}
           <AnimatePresence mode="wait">
             <motion.div key={step} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.3, ease }}>
+              {step === "invite" && (
+                <div className="space-y-4">
+                  <h2 className="font-display text-[28px] font-extrabold">Choose your password</h2>
+                  {inviteLoading ? (
+                    <div className="flex items-center gap-2 text-[13px] text-muted"><Loader2 className="size-4 animate-spin text-accent" />Checking your link…</div>
+                  ) : inviteInfo ? (
+                    <>
+                      <p className="text-[13.5px] text-muted">
+                        Welcome, <b className="font-medium text-fg">{inviteInfo.name || inviteInfo.email}</b>. Choose a password for <b className="font-medium text-fg">{inviteInfo.email}</b>.
+                      </p>
+                      <Field label="Password" hint="12 characters or more."><input className={inputCls} type="password" value={f.password} onChange={set("password")} autoComplete="new-password" autoFocus /></Field>
+                      <Field label="Confirm password"><input className={inputCls} type="password" value={f.confirmPw} onChange={set("confirmPw")} autoComplete="new-password" /></Field>
+                      <Button type="submit" variant="primary" size="lg" className="w-full" iconRight={busy ? Loader2 : ArrowRight} disabled={busy}>Save password</Button>
+                    </>
+                  ) : (
+                    <Button type="button" variant="secondary" size="lg" className="w-full" icon={ArrowLeft}
+                      onClick={() => { clearQueryParam("invite"); setInviteToken(""); setErr(""); setStep("password"); }}>
+                      Back to sign-in
+                    </Button>
+                  )}
+                </div>
+              )}
               {step === "setup-admin" && (
                 <div className="space-y-4">
                   <h2 className="font-display text-[28px] font-extrabold">Set up Pegasus Cloud</h2>
@@ -164,7 +222,7 @@ export default function SignIn() {
                     )}
                     {showPw && (
                       <>
-                        <Field label="Email"><input className={inputCls} type="email" autoComplete="username" autoFocus={!adminsOnly} {...(live ? { value: f.email, onChange: set("email") } : { defaultValue: "arvind@beastute.com" })} /></Field>
+                        <Field label="Email"><input className={inputCls} type="email" autoComplete="username" autoFocus={!adminsOnly} {...(live ? { value: f.email, onChange: set("email") } : { defaultValue: "alex.morgan@pegasus.example" })} /></Field>
                         <Field label="Password" hint="12 characters or more."><input className={inputCls} type="password" autoComplete="current-password" {...(live ? { value: f.password, onChange: set("password") } : { defaultValue: "••••••••••••••" })} /></Field>
                         {!live && <label className="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} className="accent-[#0B89A1]" />Show the first-time setup (temporary password)</label>}
                         <Button type="submit" variant={adminsOnly ? "secondary" : "primary"} size="lg" className="w-full" iconRight={busy ? Loader2 : ArrowRight} disabled={busy}>Continue</Button>

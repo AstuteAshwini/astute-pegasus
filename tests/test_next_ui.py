@@ -3,9 +3,17 @@ from conftest import session
 from pegasus_cloud import app as cp
 
 
-def test_next_ui_is_served_beside_the_current_page():
+def test_root_opens_the_new_app_and_keeps_the_query():
     c = cp.app.test_client()
-    assert c.get("/").status_code == 200
+    r = c.get("/")
+    assert r.status_code == 302 and r.headers["Location"] == "/next/"
+    r = c.get("/?invite=abc_123")
+    assert r.status_code == 302 and r.headers["Location"] == "/next/?invite=abc_123"
+    assert c.get("/classic/").status_code == 200          # the old page, for the transition only
+
+
+def test_next_ui_is_served():
+    c = cp.app.test_client()
     r = c.get("/next")
     assert r.status_code == 308 and r.headers["Location"] == "/next/"
     r = c.get("/next/")

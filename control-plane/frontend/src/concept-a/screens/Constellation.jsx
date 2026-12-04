@@ -27,30 +27,31 @@ const PAL = {
 };
 
 // Clicking a dot opens that one instance (onSelect → slide-in panel on Mission Control), not the whole fleet.
-export default function Constellation({ onSelect, selected }) {
+export default function Constellation({ onSelect, selected, clientsData = null }) {
   const { go } = useShell();
   const [mode, setMode] = useState("live");
   const [hover, setHover] = useState(null);
   const P = PAL[useShell().theme === "day" ? "day" : "night"];
+  const list = clientsData || clients;
 
-  const layout = useMemo(() => clients.map((c) => {
-    const a = ANGLE[c.id];
+  const layout = useMemo(() => list.map((c, ci) => {
+    const a = ANGLE[c.id] ?? (-150 + (ci * 360) / Math.max(1, list.length));
     const hx = CX + 222 * Math.cos(rad(a)), hy = CY + 118 * Math.sin(rad(a));
-    const n = c.envs.length, spread = 124;
+    const n = Math.max(1, c.envs.length), spread = Math.min(130, 38 * n);
     const envs = c.envs.map((e, i) => {
-      const ea = a - spread / 2 + (spread * (i + 0.5)) / n;
+      const ea = n === 1 ? a : a - spread / 2 + (spread * (i + 0.5)) / n;
       return { ...e, x: hx + 98 * Math.cos(rad(ea)), y: hy + 60 * Math.sin(rad(ea)) };
     });
     const mx = (hx + CX) / 2, my = (hy + CY) / 2;
-    const nx = -(CY - hy), ny = CX - hx, len = Math.hypot(nx, ny);
-    const k = (c.id === "parker" || c.id === "cascade" ? 1 : -1) * 34;
+    const nx = -(CY - hy), ny = CX - hx, len = Math.hypot(nx, ny) || 1;
+    const k = (ci % 2 === 0 ? 1 : -1) * 34;
     const link = `M${hx.toFixed(1)},${hy.toFixed(1)} Q${(mx + (nx / len) * k).toFixed(1)},${(my + (ny / len) * k).toFixed(1)} ${CX},${CY}`;
-    const pw = 72 + c.name.split(" ")[0].length * 8.2;
+    const pw = 72 + (c.name.split(" ")[0] || c.code || "Client").length * 8.2;
     return { ...c, hx, hy, envs, link, pw };
-  }), []);
+  }), [list]);
 
-  const fillFor = (e) => (mode === "risk" ? (e.maxCvss ? SEV[severity(e.maxCvss)].hex : P.upToDate[0]) : P.fill[e.state]);
-  const strokeFor = (e) => (mode === "risk" ? (e.maxCvss ? SEV[severity(e.maxCvss)].hex : P.upToDate[1]) : P.stroke[e.state]);
+  const fillFor = (e) => (mode === "risk" ? (e.maxCvss ? SEV[severity(e.maxCvss)].hex : P.upToDate[0]) : (P.fill[e.state] || P.fill.unknown));
+  const strokeFor = (e) => (mode === "risk" ? (e.maxCvss ? SEV[severity(e.maxCvss)].hex : P.upToDate[1]) : (P.stroke[e.state] || P.stroke.unknown));
 
   return (
     <Panel className="overflow-hidden">
@@ -135,12 +136,14 @@ export default function Constellation({ onSelect, selected }) {
           {/* labels for scheduled patch windows (the spinning dashed ring), drawn last so nothing covers them */}
           {layout.flatMap((c) => c.envs.filter((e) => e.window).map((e) => {
             const r = (e.tier === "PRD" ? 8.5 : 6.5) + 6, lx = Math.max(6, e.x - 18), ly = e.y + r + 10;
+            const winLabel = typeof e.window === "string" ? e.window : `${c.name.split(" ")[0]} ${e.name} · scheduled`;
+            const bw = Math.min(220, Math.max(120, winLabel.length * 6.2 + 28));
             return (
-              <g key={`win-${e.id}`} pointerEvents="none">
+              <g key={`win-${c.id}-${e.id}`} pointerEvents="none">
                 <line x1={e.x} x2={e.x} y1={e.y + r} y2={ly} stroke={P.window} strokeOpacity="0.7" strokeDasharray="2 2" />
-                <rect x={lx} y={ly} width="168" height="20" rx="10" fill={P.pill} stroke={P.window} strokeOpacity="0.8" style={{ filter: P.pillShadow }} />
+                <rect x={lx} y={ly} width={bw} height="20" rx="10" fill={P.pill} stroke={P.window} strokeOpacity="0.8" style={{ filter: P.pillShadow }} />
                 <circle cx={lx + 11} cy={ly + 10} r="3" fill={P.window} />
-                <text x={lx + 20} y={ly + 14} className="fill-fg font-sans text-[10.5px] font-medium">{c.name.split(" ")[0]} {e.name} · patch 12–7 AM</text>
+                <text x={lx + 20} y={ly + 14} className="fill-fg font-sans text-[10.5px] font-medium">{winLabel}</text>
               </g>
             );
           }))}

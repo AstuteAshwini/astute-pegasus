@@ -19,7 +19,7 @@ export function Rich({ text }) {
 export const TIER = {
   read: { label: "Runs on its own", icon: Eye, tone: "neutral", cta: "Okay, keep watching", done: "Watching. I'll report back here." },
   write: { label: "Needs your approval", icon: PenLine, tone: "cyan", cta: "Approve and raise", done: "Approved. Changes raised; you'll see them under Needs you." },
-  destructive: { label: "Two people + change ticket", icon: ShieldAlert, tone: "orange", cta: "Approve, ask a 2nd person", done: "Your approval is recorded. Sent to Gopinath S. for the second approval (PSADMIN-875)." },
+  destructive: { label: "Two people + change ticket", icon: ShieldAlert, tone: "orange", cta: "Approve, ask a 2nd person", done: "Your approval is recorded. Sent to Alex Morgan for the second approval (PSADMIN-875)." },
 };
 
 export default function AgentPanel({ turns, ask, decide, onClose }) {

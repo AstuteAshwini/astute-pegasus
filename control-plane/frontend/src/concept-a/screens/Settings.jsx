@@ -26,7 +26,7 @@ function DemoSettings() {
 
   return (
     <div className="@container">
-      <PageHeader eyebrow={<><Settings2 className="size-3.5" />Settings · Parker</>} title="Client settings"
+      <PageHeader eyebrow={<><Settings2 className="size-3.5" />Settings · Demo University</>} title="Client settings"
         sub="How Pegasus works for this client: their OCI console, change approval, patch plan and where patches are staged. Admins can change these; everyone else sees them read-only." />
 
       <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-12">

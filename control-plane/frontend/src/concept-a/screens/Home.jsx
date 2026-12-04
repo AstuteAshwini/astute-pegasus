@@ -184,7 +184,7 @@ function HealthMonitor() {
           <div className="text-[12px]"><span className="font-display text-[18px] font-bold text-fg">{health.openCves}</span> <span className="text-muted/80">open CVEs across the fleet</span></div>
           <div className="text-right"><div className="text-[10.5px] text-muted/70">exposed envs, 8 weeks</div><Sparkline id="hm-exp" data={health.exposureTrend.map((v) => (v / health.total) * 100)} width={110} height={24} stroke="#FA9137" /></div>
         </div>
-        <Insight>CVE-2026-61842 is on CISA's exploited list; Parker and Northwind production share it.</Insight>
+        <Insight>CVE-2026-61842 is on CISA's exploited list; Demo University and Northwind production share it.</Insight>
       </motion.div>
 
       {/* Reachability and uptime */}
@@ -349,17 +349,17 @@ function InstancePanel({ env, onClose, onPick }) {
 // ── Next 24 hours (fleet-wide, unchanged) ───────────────────────────────────────────────────────
 // 24 hours from now (7 PM Thu) to 7 PM Fri, in EDT. x is hours from now.
 const LANES = [
-  { name: "Parker · HCM DEV", zone: "EDT", items: [
+  { name: "Demo University · HCM DEV", zone: "EDT", items: [
     { type: "skip", at: 0, label: "7:00 PM stop skipped for PSADMIN-872" },
     { type: "up", from: 0, to: 5 },
     { type: "window", from: 5, to: 12, label: "PSADMIN-872 · Linux, WebLogic, JDK, Tuxedo" },
     { type: "up", from: 12, to: 24 },
   ] },
-  { name: "Parker · CS DEV", zone: "EDT", items: [{ type: "down", from: 0, to: 24, label: "Off Thursdays and Fridays" }] },
+  { name: "Demo University · CS DEV", zone: "EDT", items: [{ type: "down", from: 0, to: 24, label: "Off Thursdays and Fridays" }] },
   { name: "Northwind · CS TST", zone: "MST", items: [
     { type: "up", from: 0, to: 4 }, { type: "down", from: 4, to: 14, label: "Nightly stop · 8 PM–6 AM MST" }, { type: "up", from: 14, to: 24 },
   ] },
-  { name: "Parker · HCM PRD", zone: "EDT", items: [{ type: "up", from: 0, to: 24 }, { type: "event", at: 7, label: "OCI backup 2:00 AM" }] },
+  { name: "Demo University · HCM PRD", zone: "EDT", items: [{ type: "up", from: 0, to: 24 }, { type: "event", at: 7, label: "OCI backup 2:00 AM" }] },
 ];
 const TICKS = ["7 PM", "11 PM", "3 AM", "7 AM", "11 AM", "3 PM", "7 PM"];
 

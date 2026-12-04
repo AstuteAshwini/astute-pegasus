@@ -728,7 +728,7 @@ def invite_link(uid):
                  "locked_until=0, session_ver=session_ver+1 WHERE id=?",
                  (hashlib.sha256(token.encode()).hexdigest(), time.time() + INVITE_DAYS * 86400,
                   auth.hash_password(secrets.token_urlsafe(32)), uid))
-    return f"{PUBLIC_URL or request.host_url.rstrip('/')}/?invite={token}"
+    return f"{PUBLIC_URL or request.host_url.rstrip('/')}/next/?invite={token}"
 
 
 def email_invite(u, reset=False):
@@ -5350,11 +5350,24 @@ def favicon():
 
 @app.get("/")
 def index():
-    return send_from_directory(app.static_folder, "index.html")
+    # The new app (/next/) is the only interface. The address people type, old bookmarks and old invite links
+    # (/?invite=...) all go there, query string kept.
+    qs = request.query_string.decode("utf-8", "replace")
+    return "", 302, {"Location": "/next/" + (f"?{qs}" if qs else "")}
 
 
-# The redesigned UI (control-plane/frontend, built with `npm run build` into static/next/). Served beside the current
-# page until it covers everything; its routes live after the # so only index.html and its assets are served here.
+@app.get("/classic")
+@app.get("/classic/")
+def classic_ui():
+    # The old single-page interface, kept for a short transition only and linked from nowhere. Remove with
+    # static/index.html once nobody needs it.
+    resp = send_from_directory(app.static_folder, "index.html")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+# The app (control-plane/frontend, built with `npm run build` into static/next/). Its routes live after the #, so only
+# index.html and its assets are served here.
 NEXT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "next")
 
 

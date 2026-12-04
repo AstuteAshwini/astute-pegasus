@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
-import { Activity, BellRing, ExternalLink, Gauge, Waves, Cloud, Workflow, Radio, ChevronDown, Settings2 } from "lucide-react";
-import { cx, sparkPath, Sparkline } from "../../shared/ui.jsx";
-import { hosts, alarms, monitoringSource } from "../../shared/data.js";
-import { Panel, PanelHead, Button, Pill, PageHeader, Segmented, Sparkle, ease } from "../kit.jsx";
+import { motion } from "motion/react";
+import { Activity, BellRing, ExternalLink, Gauge, Waves, Cloud, Workflow, Radio, Settings2, HardDrive, ArrowUpDown, Cpu } from "lucide-react";
+import { cx } from "../../shared/ui.jsx";
+import { demoUsageHosts, demoHostSeries, demoAlarms, monitoringSource } from "../../shared/data.js";
+import { Panel, PanelHead, Button, Pill, PageHeader, Segmented, inputCls } from "../kit.jsx";
 import { useShell } from "../App.jsx";
 import LiveMonitoring from "./LiveMonitoring.jsx";
+import { MetricChart, DualSeriesChart, fmtBps, fmtIops } from "../parts/MetricChart.jsx";
 import { useLive as useLiveMode } from "../../api/live.jsx";
 
 export default function Monitoring() {
@@ -15,65 +16,142 @@ export default function Monitoring() {
 function DemoMonitoring() {
   const { go, askAgent } = useShell();
   const [range, setRange] = useState("6h");
-  const [open, setOpen] = useState(0);
+  const [hostName, setHostName] = useState(demoUsageHosts[0]?.host || "");
+  const [mount, setMount] = useState("/u01");
+  const [ioUnit, setIoUnit] = useState("bps");
+  const [acked, setAcked] = useState(() => new Set());
+
+  const activeHost = demoUsageHosts.find((h) => h.host === hostName) || demoUsageHosts[0];
+  const cpuS = demoHostSeries(activeHost.host, "cpu", range);
+  const memS = demoHostSeries(activeHost.host, "mem", range);
+  const diskS = demoHostSeries(activeHost.host, "disk", range, mount);
+  const ioReadS = demoHostSeries(activeHost.host, ioUnit === "iops" ? "disk_read_iops" : "disk_read_bps", range);
+  const ioWriteS = demoHostSeries(activeHost.host, ioUnit === "iops" ? "disk_write_iops" : "disk_write_bps", range);
+  const netInS = demoHostSeries(activeHost.host, "net_in_bps", range);
+  const netOutS = demoHostSeries(activeHost.host, "net_out_bps", range);
+
+  const diskPct = activeHost.disk.find((d) => d.mount === mount)?.used_pct ?? activeHost.disk[0]?.used_pct;
+
   return (
     <div className="@container">
       <PageHeader eyebrow={<><Activity className="size-3.5" />Monitoring</>} title="Every instance, one view"
-        sub="Metrics and alarms from the monitoring each client already has, next to patching and schedules. Today: OCI Monitoring. SolarWinds and Nagios are built per client during implementation."
-        actions={<><Segmented layoutId="mon-range" value={range} onChange={setRange} options={["1h", "6h", "24h", "7d"]} /><Button icon={ExternalLink}>Open in OCI Console</Button></>} />
+        sub="Metrics and alarms from the monitoring each client already has, next to patching and schedules. Today: OCI Monitoring."
+        actions={<Button icon={ExternalLink} onClick={() => go("fleet")}>Open in OCI Console</Button>} />
 
       <Pipeline onConfigure={() => go("integrations")} />
 
-      <div className="mt-4 grid grid-cols-1 gap-4 @5xl:grid-cols-12">
-        <Panel className="@5xl:col-span-5">
-          <PanelHead icon={BellRing} title="Alarms" meta={`${alarms.length} open`} />
-          <div className="space-y-2 px-3 pb-3">
-            {alarms.map((a, i) => {
-              const tone = a.sev === "critical" ? "orange" : a.sev === "warning" ? "apricot" : "neutral";
-              const isOpen = open === i;
+      <div className="mt-4 space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex min-w-0 items-center gap-2 text-[12.5px]">
+            <span className="font-medium text-muted">Server</span>
+            <select aria-label="Server" value={activeHost.host} onChange={(e) => setHostName(e.target.value)}
+              className={cx(inputCls, "h-9 w-auto max-w-full font-mono text-[12.5px]")}>
+              {demoUsageHosts.map((h) => (
+                <option key={h.host} value={h.host} className="bg-raised">{h.host} · {h.env} · {h.source.toUpperCase()}</option>
+              ))}
+            </select>
+          </label>
+          <div className="sm:ml-auto">
+            <Segmented layoutId="mon-range" ariaLabel="Metric time range" value={range} onChange={setRange} options={["1h", "6h", "24h", "7d"]} />
+          </div>
+        </div>
+
+        <Panel>
+          <PanelHead icon={Gauge} title={<span>CPU usage <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>}
+            meta={`${activeHost.env} · via ${activeHost.source === "oci" ? "OCI Monitoring" : "SSH"}`}
+            action={<Pill tone={activeHost.cpu >= 85 ? "orange" : "teal"}>{activeHost.cpu.toFixed(1)}%</Pill>} />
+          <MetricChart points={cpuS.points} stepSeconds={cpuS.step_seconds} range={range} threshold={85} heightClass="h-[160px] sm:h-[280px]" ariaLabel={`CPU usage for ${activeHost.host}`} />
+        </Panel>
+
+        <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
+          <Panel>
+            <PanelHead icon={Cpu} title={<span>Memory <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>}
+              action={<div className="flex h-8 items-center"><Pill tone={activeHost.mem >= 90 ? "orange" : "teal"}>{activeHost.mem.toFixed(1)}%</Pill></div>} />
+            <MetricChart points={memS.points} stepSeconds={memS.step_seconds} range={range} threshold={90} ariaLabel={`Memory usage for ${activeHost.host}`} />
+          </Panel>
+
+          <Panel>
+            <PanelHead icon={HardDrive} title={<span>Disk usage <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>}
+              action={
+                <div className="flex h-8 flex-nowrap items-center gap-2">
+                  <select aria-label="Disk mount" value={mount} onChange={(e) => setMount(e.target.value)}
+                    className={cx(inputCls, "!h-8 !w-[92px] shrink-0 px-2 font-mono text-[12px]")}>
+                    {activeHost.disk.map((d) => <option key={d.mount} value={d.mount} className="bg-raised">{d.mount}</option>)}
+                  </select>
+                  {diskPct != null && <Pill tone={diskPct >= 95 ? "orange" : diskPct >= 85 ? "apricot" : "teal"}>{diskPct.toFixed(1)}%</Pill>}
+                </div>
+              } />
+            <MetricChart points={diskS.points} stepSeconds={diskS.step_seconds} range={range}
+              thresholds={[{ value: 85, label: "warn 85%", tone: "apricot" }, { value: 95, label: "crit 95%", tone: "orange" }]}
+              ariaLabel={`Disk usage for ${activeHost.host} (${mount})`} />
+          </Panel>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
+          <Panel>
+            <PanelHead icon={HardDrive} title={<span>Disk activity <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>}
+              action={<Segmented size="sm" layoutId="demo-io-unit" ariaLabel="Disk activity unit" value={ioUnit} onChange={setIoUnit} options={[{ value: "bps", label: "Throughput" }, { value: "iops", label: "IOPS" }]} />} />
+            <DualSeriesChart series={[{ label: "Read", points: ioReadS.points }, { label: "Write", points: ioWriteS.points }]}
+              stepSeconds={ioReadS.step_seconds} range={range} formatValue={ioUnit === "iops" ? fmtIops : fmtBps} ariaLabel={`Disk activity for ${activeHost.host}`} />
+          </Panel>
+
+          <Panel>
+            <PanelHead icon={ArrowUpDown} title={<span>Network traffic <span className="ml-1 font-mono text-[13px] font-normal text-muted">{activeHost.host}</span></span>} />
+            <DualSeriesChart series={[{ label: "In", points: netInS.points }, { label: "Out", points: netOutS.points }]}
+              stepSeconds={netInS.step_seconds} range={range} formatValue={fmtBps} ariaLabel={`Network traffic for ${activeHost.host}`} />
+          </Panel>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
+          {demoUsageHosts.map((h) => (
+            <button key={h.host} type="button" onClick={() => setHostName(h.host)}
+              className={cx("rounded-2xl border p-4 text-left transition-colors",
+                h.host === activeHost.host ? "border-accent bg-accent/[0.06]" : h.alarms_open ? "border-orange/35 bg-orange/[0.04]" : "border-fg/[0.08] bg-surface hover:border-teal/50")}>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[12.5px] font-medium text-fg">{h.host}</span>
+                {h.alarms_open > 0 && <Pill tone="orange">{h.alarms_open} alarm</Pill>}
+                <span className="ml-auto rounded border border-fg/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted">{h.source}</span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-muted/75">{h.env}</div>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                <div><div className="text-[10px] uppercase text-muted/70">CPU</div><div className={cx("font-display text-[16px] font-bold tabular", h.cpu >= 85 ? "text-risk" : "text-fg")}>{h.cpu}%</div></div>
+                <div><div className="text-[10px] uppercase text-muted/70">Memory</div><div className="font-display text-[16px] font-bold tabular text-fg">{h.mem}%</div></div>
+                <div><div className="text-[10px] uppercase text-muted/70">Disk /u01</div><div className={cx("font-display text-[16px] font-bold tabular", h.disk[0].used_pct >= 85 ? "text-risk" : "text-fg")}>{h.disk[0].used_pct}%</div></div>
+              </div>
+              <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-fg/[0.06] pt-2 text-[11px]">
+                <div><span className="block text-[10px] uppercase text-muted/70">Disk R / W</span><span className="font-mono tabular text-fg">{fmtBps(h.io.read_bps)} / {fmtBps(h.io.write_bps)}</span></div>
+                <div><span className="block text-[10px] uppercase text-muted/70">Net In / Out</span><span className="font-mono tabular text-fg">{fmtBps(h.net.in_bps)} / {fmtBps(h.net.out_bps)}</span></div>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <Panel>
+          <PanelHead icon={BellRing} title="Alarms" meta={`${demoAlarms.length} open`} />
+          <div className="space-y-2 px-4 pb-4">
+            {demoAlarms.map((a) => {
+              const isAcked = acked.has(a.id);
               return (
-                <motion.div key={a.title} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.06, ease }}
-                  className={cx("overflow-hidden rounded-xl border", a.sev === "critical" ? "border-orange/35 bg-orange/[0.05]" : "border-line bg-fg/[0.035]")}>
-                  <button onClick={() => setOpen(isOpen ? -1 : i)} className="flex w-full items-start gap-3 px-3.5 py-3 text-left">
-                    <span className={cx("mt-1.5 size-2 shrink-0 rounded-full", a.sev === "critical" ? "animate-pulse bg-orange shadow-[0_0_10px_#FA9137]" : a.sev === "warning" ? "bg-apricot" : "bg-silver")} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium text-fg">{a.title}</span>
-                      <span className="block text-[11.5px] text-muted/80"><span className="font-mono">{a.host}</span> · {a.env} · for {a.since}</span>
-                    </span>
-                    <Pill tone={tone}>{a.sev}</Pill>
-                    <ChevronDown className={cx("mt-1 size-3.5 text-muted/70 transition-transform", isOpen && "rotate-180")} />
-                  </button>
-                  <AnimatePresence initial={false}>
-                    {isOpen && (
-                      <motion.div initial={{ height: 0 }} animate={{ height: "auto" }} exit={{ height: 0 }} transition={{ duration: 0.3, ease }}>
-                        <div className="mx-3.5 mb-3 rounded-lg border border-accent/20 bg-accent/[0.05] p-3">
-                          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-accent"><Sparkle className="size-3" />Pegasus reads this as</div>
-                          <p className="text-[12.5px] leading-[19px] text-fg/90">{a.agent}</p>
-                          <div className="mt-2.5 flex flex-wrap gap-2">
-                            {a.sev === "warning" && <Button size="sm" variant="cyan" onClick={() => askAgent("Clean up /u01 on pkhdevapp01")}>Free 11.4 GB</Button>}
-                            {a.sev === "critical" && <Button size="sm" variant="cyan" onClick={() => askAgent("Why is pkhprdapp01 CPU high?")}>Watch until 8 PM</Button>}
-                            <Button size="sm">Acknowledge</Button>
-                            <span className="ml-auto self-center font-mono text-[11px] text-muted/70">{a.source} · {a.metric}</span>
-                          </div>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </motion.div>
+                <div key={a.id} className={cx("flex flex-wrap items-start gap-3 rounded-xl border px-3.5 py-3", a.severity === "critical" ? "border-orange/35 bg-orange/[0.05]" : "border-line bg-fg/[0.025]")}>
+                  <span className={cx("mt-1.5 size-2 shrink-0 rounded-full", a.severity === "critical" ? "animate-pulse bg-orange" : "bg-apricot")} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-medium text-fg">{a.title}</span>
+                      <Pill tone={a.severity === "critical" ? "orange" : "apricot"}>{a.severity}</Pill>
+                      <Pill tone="neutral">{a.source}</Pill>
+                      {a.ticket && <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 font-mono text-[11px] font-medium text-accent">{a.ticket.key}<ExternalLink className="size-3" /></span>}
+                    </div>
+                    <div className="mt-1 text-[11.5px] text-muted/80">{a.env} · <span className="font-mono">{a.host}</span> · {a.metric} {a.value}% (threshold {a.threshold}%)</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="cyan" onClick={() => askAgent(a.metric === "disk" ? `Clean up /u01 on ${a.host}` : `Why is ${a.host} CPU high?`)}>Investigate</Button>
+                    <Button size="sm" disabled={isAcked} onClick={() => setAcked((s) => new Set([...s, a.id]))}>{isAcked ? "Acknowledged" : "Acknowledge"}</Button>
+                  </div>
+                </div>
               );
             })}
           </div>
         </Panel>
-
-        <Panel className="@5xl:col-span-7">
-          <PanelHead icon={Gauge} title={<span>CPU <span className="ml-1 font-mono text-[13px] font-normal text-muted">pkhprdapp01</span></span>} meta="Parker HCM PRD · app server"
-            action={<Pill tone="orange">88% · above 85% for 14 min</Pill>} />
-          <BigChart data={hosts[0].cpu} />
-        </Panel>
-      </div>
-
-      <div className="mt-4 grid grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
-        {hosts.map((h, i) => <HostTile key={h.host} h={h} i={i} />)}
       </div>
     </div>
   );
