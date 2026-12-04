@@ -295,7 +295,7 @@ function TopBar({ title, onOpenMenu }) {
   const pickerClients = realLive ? realClients : clients;
   const sel = demoMode ? null : pickerClients.find((c) => c.id === scope);
   const canAddCustomer = realLive && me?.roleId === "admin" && !me?.clientId;
-  const clock = useClock(live);
+  const clock = useClock(realLive);   // the real time whenever someone is signed in, Demo customer included
   return (
     <header className="@container relative z-20 flex h-16 shrink-0 items-center gap-2 border-b border-line bg-[#003C5133] px-3 backdrop-blur-xl sm:gap-4 sm:px-6 day:bg-white day:backdrop-blur-none">
       <button onClick={onOpenMenu} aria-label="Open navigation menu" className="grid size-9 shrink-0 place-items-center rounded-lg border border-fg/10 bg-fg/[0.035] text-muted hover:text-fg md:hidden day:bg-white">
