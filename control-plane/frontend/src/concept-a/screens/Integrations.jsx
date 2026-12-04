@@ -122,7 +122,7 @@ function Configure({ item, onClose }) {
       {item && (
         <div className="space-y-5">
           <p className="text-[12.5px] leading-[19px] text-muted/75">{item.detail}</p>
-          <Field label={isJira ? "Jira site" : "Instance URL"}><input className={inputCls} defaultValue={isJira ? "https://astute.atlassian.net" : "https://cascadehealth.service-now.com"} /></Field>
+          <Field label={isJira ? "Jira site" : "Instance URL"}><input className={inputCls} defaultValue={isJira ? "https://demo.atlassian.example" : "https://cascadehealth.service-now.com"} /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Sign in with"><select className={inputCls}><option className="bg-raised">{isJira ? "API token" : "OAuth client"}</option><option className="bg-raised">Basic (service account)</option></select></Field>
             <Field label={isJira ? "Project" : "Change model"}>{isJira ? <input className={inputCls} defaultValue="PSADMIN" /> : <select className={inputCls}><option className="bg-raised">Normal</option><option className="bg-raised">Standard (pre-approved)</option></select>}</Field>

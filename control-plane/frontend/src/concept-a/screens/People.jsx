@@ -88,7 +88,7 @@ function AddPerson({ open, onClose }) {
           <motion.div key="sent" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} className="py-6 text-center">
             <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 16 }} className="mx-auto grid size-16 place-items-center rounded-full bg-accent/15 text-accent ring-1 ring-accent/40"><Mail className="size-7" /></motion.div>
             <div className="mt-4 font-display text-[18px] font-bold">Sam's invite is on its way</div>
-            <p className="mx-auto mt-1.5 max-w-sm text-[13px] text-muted/70">mohammed@beastute.com gets a sign-in link and a temporary password that expires in 24 hours. At first sign-in they choose a password and scan a QR code with an authenticator app.</p>
+            <p className="mx-auto mt-1.5 max-w-sm text-[13px] text-muted/70">jamie.fox@pegasus.example gets a sign-in link and a temporary password that expires in 24 hours. At first sign-in they choose a password and scan a QR code with an authenticator app.</p>
           </motion.div>
         ) : (
           <motion.div key="form" exit={{ opacity: 0 }} className="space-y-5">
@@ -96,7 +96,7 @@ function AddPerson({ open, onClose }) {
               <Field label="First name"><input className={inputCls} defaultValue="Sam" /></Field>
               <Field label="Last name"><input className={inputCls} defaultValue="Jiyash" /></Field>
             </div>
-            <Field label="Work email"><input className={inputCls} defaultValue="mohammed@beastute.com" /></Field>
+            <Field label="Work email"><input className={inputCls} defaultValue="jamie.fox@pegasus.example" /></Field>
             <div>
               <div className="mb-1.5 text-[12px] font-medium text-muted">Role</div>
               <Segmented layoutId="role" value={role} onChange={setRole} options={["Viewer", "Operator", "Admin"]} />
@@ -124,7 +124,7 @@ function AddPerson({ open, onClose }) {
 function EmailPreview() {
   return (
     <div className="mt-4 overflow-hidden rounded-xl bg-white text-navy shadow-[0_20px_50px_-20px_#003C51]">
-      <div className="border-b border-muted/50 px-4 py-2 text-[11px] text-muted/75"><b className="text-navy">From</b> Pegasus &lt;no-reply@beastute.com&gt; · <b className="text-navy">Subject</b> You've been added to Pegasus</div>
+      <div className="border-b border-muted/50 px-4 py-2 text-[11px] text-muted/75"><b className="text-navy">From</b> Pegasus &lt;no-reply@pegasus.example&gt; · <b className="text-navy">Subject</b> You've been added to Pegasus</div>
       <div className="px-5 py-4">
         <AstuteLogo className="h-5 w-auto" />
         <div className="mt-3 font-display text-[16px] font-bold text-navy">Hi Sam, welcome to Pegasus.</div>

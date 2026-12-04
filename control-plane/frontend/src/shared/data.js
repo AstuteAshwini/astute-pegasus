@@ -21,16 +21,16 @@ const env = (id, name, tier, state, behind, maxCvss, hosts, extra = {}) => ({ id
 
 export const clients = [
   {
-    id: "parker", name: "Demo University", code: "PKR", cloud: "OCI", region: "us-ashburn-1", tz: "America/New_York",
-    connector: { id: "pkr-conn-01", version: "2.4.1", status: "online", lastSeen: "12s ago", certDays: 61 },
+    id: "parker", name: "Demo University", code: "DMU", cloud: "OCI", region: "us-ashburn-1", tz: "America/New_York",
+    connector: { id: "dmu-conn-01", version: "2.4.1", status: "online", lastSeen: "12s ago", certDays: 61 },
     ticketing: "Jira · PSADMIN", cadence: "Monthly + quarterly CPU", people: 6,
     envs: [
-      env("pkr-hcm-dev", "HCM DEV", "DEV", "running", 4, 9.8, ["pkhdevweb01", "pkhdevapp01", "pkhdevprcs01"], { window: "Tonight 12:00–7:00 AM", cr: "PSADMIN-872" }),
-      env("pkr-hcm-tst", "HCM TST", "TST", "running", 4, 9.8, ["pkhtstweb01", "pkhtstapp01", "pkhtstprcs01"]),
-      env("pkr-hcm-prd", "HCM PRD", "PRD", "running", 5, 9.8, ["pkhprdweb01", "pkhprdweb02", "pkhprdapp01", "pkhprdapp02", "pkhprdprcs01"]),
-      env("pkr-cs-dev", "CS DEV", "DEV", "stopped", 3, 9.8, ["pkcdevweb01", "pkcdevapp01"], { note: "Off Thu & Fri (weekly plan)" }),
-      env("pkr-cs-prd", "CS PRD", "PRD", "running", 2, 9.8, ["pkcprdweb01", "pkcprdapp01", "pkcprdprcs01"]),
-      env("pkr-fin-uat", "FIN UAT", "UAT", "running", 0, 0, ["pkfuatweb01", "pkfuatapp01"]),
+      env("dmu-hcm-dev", "HCM DEV", "DEV", "running", 4, 9.8, ["dmudevweb01", "dmudevapp01", "dmudevprcs01"], { window: "Tonight 12:00–7:00 AM", cr: "PSADMIN-872" }),
+      env("dmu-hcm-tst", "HCM TST", "TST", "running", 4, 9.8, ["dmutstweb01", "dmutstapp01", "dmutstprcs01"]),
+      env("dmu-hcm-prd", "HCM PRD", "PRD", "running", 5, 9.8, ["dmuprdweb01", "dmuprdweb02", "dmuprdapp01", "dmuprdapp02", "dmuprdprcs01"]),
+      env("dmu-cs-dev", "CS DEV", "DEV", "stopped", 3, 9.8, ["pkcdevweb01", "pkcdevapp01"], { note: "Off Thu & Fri (weekly plan)" }),
+      env("dmu-cs-prd", "CS PRD", "PRD", "running", 2, 9.8, ["pkcprdweb01", "pkcprdapp01", "pkcprdprcs01"]),
+      env("dmu-fin-uat", "FIN UAT", "UAT", "running", 0, 0, ["pkfuatweb01", "pkfuatapp01"]),
     ],
   },
   {
@@ -83,9 +83,9 @@ export const fleetStats = {
 export const focusEnv = {
   client: "Demo University", name: "HCM DEV", ptools: "8.62.08", os: "Oracle Linux 8.10", cloud: "OCI · us-ashburn-1",
   domains: [
-    { kind: "web", label: "Web server", host: "pkhdevweb01", domain: "peoplesoft", tech: "WebLogic 14.1.2.0", state: "running", port: "8000" },
-    { kind: "app", label: "Application server", host: "pkhdevapp01", domain: "HCMDEV", tech: "Tuxedo 22.1.0.0.0", state: "running", port: "9033" },
-    { kind: "prcs", label: "Process Scheduler", host: "pkhdevprcs01", domain: "PSUNX", tech: "Tuxedo 22.1.0.0.0", state: "running" },
+    { kind: "web", label: "Web server", host: "dmudevweb01", domain: "peoplesoft", tech: "WebLogic 14.1.2.0", state: "running", port: "8000" },
+    { kind: "app", label: "Application server", host: "dmudevapp01", domain: "HCMDEV", tech: "Tuxedo 22.1.0.0.0", state: "running", port: "9033" },
+    { kind: "prcs", label: "Process Scheduler", host: "dmudevprcs01", domain: "PSUNX", tech: "Tuxedo 22.1.0.0.0", state: "running" },
   ],
 };
 
@@ -96,7 +96,7 @@ export const components = [
   {
     key: "weblogic", name: "WebLogic Server", installed: "14.1.2.0.260425", installedLabel: "Apr 2026 CPU",
     latest: "14.1.2.0.260930", latestLabel: "Oct 2026 CPU", patch: "38951207 · Stack Patch Bundle",
-    cvss: 9.8, status: "needed", hosts: ["pkhdevweb01"], doc: "Readme",
+    cvss: 9.8, status: "needed", hosts: ["dmudevweb01"], doc: "Readme",
     cves: [
       { id: "CVE-2026-61842", score: 9.8, part: "Core · T3/IIOP", note: "Remote, no sign-in needed" },
       { id: "CVE-2026-61851", score: 9.8, part: "Core · IIOP" },
@@ -112,7 +112,7 @@ export const components = [
   {
     key: "os", name: "Oracle Linux packages", installed: "UEK 5.15.0-312", installedLabel: "Sep 14 errata",
     latest: "42 updates", latestLabel: "3 kernel, 39 userspace", patch: "yum · ol8_baseos_latest",
-    cvss: 8.8, status: "needed", hosts: ["pkhdevweb01", "pkhdevapp01", "pkhdevprcs01"], doc: "Errata",
+    cvss: 8.8, status: "needed", hosts: ["dmudevweb01", "dmudevapp01", "dmudevprcs01"], doc: "Errata",
     cves: [
       { id: "ELSA-2026-8812", score: 8.8, part: "kernel-uek · privilege escalation" },
       { id: "ELSA-2026-8790", score: 7.8, part: "glibc" },
@@ -123,7 +123,7 @@ export const components = [
   {
     key: "jdk", name: "Java (JDK)", installed: "21.0.12", installedLabel: "Jul 2026 CPU",
     latest: "21.0.13", latestLabel: "Oct 2026 CPU", patch: "jdk-21.0.13_linux-x64",
-    cvss: 7.5, status: "needed", hosts: ["pkhdevweb01", "pkhdevapp01", "pkhdevprcs01"], doc: "Release notes",
+    cvss: 7.5, status: "needed", hosts: ["dmudevweb01", "dmudevapp01", "dmudevprcs01"], doc: "Release notes",
     cves: [
       { id: "CVE-2026-62210", score: 7.5, part: "Hotspot" },
       { id: "CVE-2026-62218", score: 7.4, part: "JSSE" },
@@ -136,7 +136,7 @@ export const components = [
   {
     key: "tuxedo", name: "Tuxedo", installed: "22.1.0.0.0 RP048", installedLabel: "Jul 2026",
     latest: "RP052", latestLabel: "Oct 2026 rolling patch", patch: "39012874 · RP052",
-    cvss: 7.2, status: "needed", hosts: ["pkhdevapp01", "pkhdevprcs01"], doc: "Readme",
+    cvss: 7.2, status: "needed", hosts: ["dmudevapp01", "dmudevprcs01"], doc: "Readme",
     cves: [
       { id: "CVE-2026-61930", score: 7.2, part: "Core" },
       { id: "CVE-2026-61938", score: 4.8, part: "Jolt" },
@@ -145,7 +145,7 @@ export const components = [
   {
     key: "dbclient", name: "Oracle Database Client", installed: "19.32 RU", installedLabel: "Jul 2026",
     latest: "19.33 RU", latestLabel: "Oct 2026 release update", patch: "39188120 · DB RU",
-    cvss: 6.5, status: "ok", hosts: ["pkhdevapp01"], doc: "Readme", note: "Already applied on Oct 22",
+    cvss: 6.5, status: "ok", hosts: ["dmudevapp01"], doc: "Readme", note: "Already applied on Oct 22",
     cves: [
       { id: "CVE-2026-61705", score: 6.5, part: "Oracle Net" },
       { id: "CVE-2026-61711", score: 4.3, part: "SQL*Plus" },
@@ -188,9 +188,9 @@ export const applySteps = [
 ];
 
 export const applyLog = [
-  "[00:00:02] pkr-conn-01 · job 7f3c signed by control plane · verified",
+  "[00:00:02] dmu-conn-01 · job 7f3c signed by control plane · verified",
   "[00:00:09] pre-flight: /u01 18.2G free (needs 6.4G) · ok",
-  "[00:00:16] oci: boot volume backup ocid1.bootvolumebackup…pkhdevweb01 · CREATING",
+  "[00:00:16] oci: boot volume backup ocid1.bootvolumebackup…dmudevweb01 · CREATING",
   "[00:04:28] oci: 3/3 boot volume backups AVAILABLE",
   "[00:11:08] oci: 3/3 block volume backups AVAILABLE",
   "[00:11:10] psadmin -w shutdown -d peoplesoft · stopped",
@@ -226,15 +226,15 @@ export const sshKeys = [
 
 // ── People ───────────────────────────────────────────────────────────────────
 export const people = [
-  { name: "Casey Brooks", initials: "AC", email: "ashwini@beastute.com", role: "Admin", scope: "All clients", mfa: true, last: "2 min ago", status: "Active" },
-  { name: "Alex Morgan", initials: "GS", email: "gopinath@beastute.com", role: "Admin", scope: "All clients", mfa: true, last: "12 min ago", status: "Active" },
-  { name: "Taylor Kim", initials: "SF", email: "safi@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Yesterday", status: "Active" },
-  { name: "Riley Chen", initials: "RJ", email: "rajes@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Yesterday", status: "Active" },
-  { name: "Morgan Singh", initials: "KS", email: "kanchan@beastute.com", role: "Operator", scope: "All clients", mfa: true, last: "Oct 27", status: "Active" },
-  { name: "Rujul Jadav Prakash", initials: "RP", email: "rujul@beastute.com", role: "Viewer", scope: "All clients", mfa: true, last: "1h ago", status: "Active" },
-  { name: "Balamurugan Manickaraj", initials: "BM", email: "bala@beastute.com", role: "Viewer", scope: "All clients", mfa: false, last: "never", pending: true, status: "Temporary password" },
+  { name: "Casey Brooks", initials: "CB", email: "casey.brooks@pegasus.example", role: "Admin", scope: "All clients", mfa: true, last: "2 min ago", status: "Active" },
+  { name: "Alex Morgan", initials: "AM", email: "alex.morgan@pegasus.example", role: "Admin", scope: "All clients", mfa: true, last: "12 min ago", status: "Active" },
+  { name: "Taylor Kim", initials: "TK", email: "taylor.kim@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Yesterday", status: "Active" },
+  { name: "Riley Chen", initials: "RC", email: "riley.chen@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Yesterday", status: "Active" },
+  { name: "Morgan Singh", initials: "MS", email: "morgan.singh@pegasus.example", role: "Operator", scope: "All clients", mfa: true, last: "Oct 27", status: "Active" },
+  { name: "Jordan Patel", initials: "JP", email: "jordan.patel@pegasus.example", role: "Viewer", scope: "All clients", mfa: true, last: "1h ago", status: "Active" },
+  { name: "Sam Lee", initials: "SL", email: "sam.lee@pegasus.example", role: "Viewer", scope: "All clients", mfa: false, last: "never", pending: true, status: "Temporary password" },
   { name: "Northwind DBA (shared)", initials: "ND", email: "dba@northwind.example", role: "Viewer", scope: "Northwind College", mfa: false, last: "never", status: "MFA not set up" },
-  { name: "Demo night operator", initials: "PN", email: "nightops@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Oct 26", status: "Locked" },
+  { name: "Demo night operator", initials: "NO", email: "nightops@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Oct 26", status: "Locked" },
   { name: "j.doe (former contractor)", initials: "JD", email: "j.doe@demou.example", role: "Operator", scope: "Demo University", mfa: true, last: "Sep 30", status: "Disabled" },
 ];
 export const roles = [
@@ -255,7 +255,7 @@ export const audit = [
   { t: "12:06 PM", actor: "Taylor Kim", kind: "human", what: "changed the temporary password", detail: "First sign-in", tag: "Sign-in" },
   { t: "9:00 AM", actor: "Schedule", kind: "system", what: "kept Demo University CS DEV stopped", detail: "Weekly plan: off Thursdays and Fridays", tag: "Schedule" },
   { t: "7:00 AM", actor: "Schedule", kind: "system", what: "started Demo University HCM DEV", detail: "Weekly plan: weekdays 7 AM–7 PM", tag: "Schedule" },
-  { t: "6:58 AM", actor: "pkr-conn-01", kind: "system", what: "renewed its certificate", detail: "New Ed25519 key · valid 90 days", tag: "Connector" },
+  { t: "6:58 AM", actor: "dmu-conn-01", kind: "system", what: "renewed its certificate", detail: "New Ed25519 key · valid 90 days", tag: "Connector" },
 ];
 
 // ── Monitoring (OCI Monitoring via Connector Hub) ────────────────────────────
@@ -273,16 +273,16 @@ export function series(seed, n = 48, base = 40, amp = 18, drift = 0) {
   });
 }
 export const hosts = [
-  { host: "pkhprdapp01", env: "Demo University · HCM PRD", role: "App server", cpu: series(11, 48, 62, 20, 0.5), mem: series(12, 48, 71, 8), disk: 64, alarm: "critical" },
-  { host: "pkhprdweb01", env: "Demo University · HCM PRD", role: "Web server", cpu: series(13, 48, 38, 16), mem: series(14, 48, 58, 6), disk: 41 },
-  { host: "pkhdevapp01", env: "Demo University · HCM DEV", role: "App server", cpu: series(15, 48, 22, 12), mem: series(16, 48, 49, 6), disk: 87, alarm: "warning" },
-  { host: "pkhdevweb01", env: "Demo University · HCM DEV", role: "Web server", cpu: series(17, 48, 18, 10), mem: series(18, 48, 44, 6), disk: 52 },
+  { host: "dmuprdapp01", env: "Demo University · HCM PRD", role: "App server", cpu: series(11, 48, 62, 20, 0.5), mem: series(12, 48, 71, 8), disk: 64, alarm: "critical" },
+  { host: "dmuprdweb01", env: "Demo University · HCM PRD", role: "Web server", cpu: series(13, 48, 38, 16), mem: series(14, 48, 58, 6), disk: 41 },
+  { host: "dmudevapp01", env: "Demo University · HCM DEV", role: "App server", cpu: series(15, 48, 22, 12), mem: series(16, 48, 49, 6), disk: 87, alarm: "warning" },
+  { host: "dmudevweb01", env: "Demo University · HCM DEV", role: "Web server", cpu: series(17, 48, 18, 10), mem: series(18, 48, 44, 6), disk: 52 },
   { host: "nwcprdapp01", env: "Northwind · CS PRD", role: "App server", cpu: series(19, 48, 45, 18), mem: series(20, 48, 63, 7), disk: 58 },
   { host: "nwcprdprcs01", env: "Northwind · CS PRD", role: "Process Scheduler", cpu: series(21, 48, 33, 22), mem: series(22, 48, 52, 9), disk: 47, alarm: "info" },
 ];
 export const alarms = [
-  { sev: "critical", title: "CPU above 85% for 10 minutes", host: "pkhprdapp01", env: "Demo University · HCM PRD", since: "14 min", source: "OCI Monitoring", metric: "CpuUtilization", agent: "Two app server processes (PSAPPSRV) are pinned since the 6:30 PM payroll run started. Pattern matches last Thursday's; it eased after the run." },
-  { sev: "warning", title: "/u01 block volume 87% full", host: "pkhdevapp01", env: "Demo University · HCM DEV", since: "2 h", source: "OCI Monitoring", metric: "DiskUtilization", agent: "Tonight's patch needs 6.4 GB. Three old patch bundles from the Apr and Jul CPUs use 11.4 GB and can be removed." },
+  { sev: "critical", title: "CPU above 85% for 10 minutes", host: "dmuprdapp01", env: "Demo University · HCM PRD", since: "14 min", source: "OCI Monitoring", metric: "CpuUtilization", agent: "Two app server processes (PSAPPSRV) are pinned since the 6:30 PM payroll run started. Pattern matches last Thursday's; it eased after the run." },
+  { sev: "warning", title: "/u01 block volume 87% full", host: "dmudevapp01", env: "Demo University · HCM DEV", since: "2 h", source: "OCI Monitoring", metric: "DiskUtilization", agent: "Tonight's patch needs 6.4 GB. Three old patch bundles from the Apr and Jul CPUs use 11.4 GB and can be removed." },
   { sev: "info", title: "Process Scheduler queue rising", host: "nwcprdprcs01", env: "Northwind · CS PRD", since: "32 min", source: "OCI Logging", metric: "Queued requests", agent: "41 queued requests, mostly nightly enrolment reports. Within normal range for term start." },
 ];
 export const monitoringSource = { name: "OCI Monitoring", via: "OCI Connector Hub → Streaming → Pegasus", tenancies: 2, lag: "38s", status: "streaming" };
@@ -292,7 +292,7 @@ export const integrations = [
   {
     group: "Ticketing and change approval", note: "Pegasus raises the change, waits for approval, then unlocks Apply.",
     items: [
-      { id: "jira", name: "Jira Cloud", status: "connected", detail: "astute.atlassian.net · project PSADMIN · checks every 5 min", used: "Demo University, Northwind, Summit" },
+      { id: "jira", name: "Jira Cloud", status: "connected", detail: "demo.atlassian.example · project PSADMIN · checks every 5 min", used: "Demo University, Northwind, Summit" },
       { id: "servicenow", name: "ServiceNow", status: "ready", detail: "Change requests (Normal or Standard), CAB approval state, assignment group", used: "Cascade Health" },
       { id: "webhook", name: "Other help desk (webhook)", status: "planned", detail: "Generic adapter: create, poll and close a change through a webhook" },
     ],
@@ -331,12 +331,12 @@ export const agent = {
   name: "Pegasus Agent",
   briefing: [
     "Demo University HCM DEV is cleared to patch tonight, 12:00–7:00 AM EDT (PSADMIN-872, approved by Alex at 3:31 PM). I'll take boot and block volume backups before anything changes.",
-    "Two things need you: an SSH key request is waiting for a second approver, and /u01 on pkhdevapp01 is 87% full. The patch needs 6.4 GB; I can free 11.4 GB of old patch bundles.",
+    "Two things need you: an SSH key request is waiting for a second approver, and /u01 on dmudevapp01 is 87% full. The patch needs 6.4 GB; I can free 11.4 GB of old patch bundles.",
   ],
   suggestions: [
     "What's our exposure to the October CPU?",
-    "Clean up /u01 on pkhdevapp01",
-    "Why is pkhprdapp01 CPU high?",
+    "Clean up /u01 on dmudevapp01",
+    "Why is dmuprdapp01 CPU high?",
     "Plan Northwind's quarterly patching",
   ],
   autonomy: [
@@ -356,17 +356,17 @@ export const agent = {
       table: [["Demo University", "5 of 6", "9.8"], ["Northwind", "3 of 4", "9.8"], ["Summit", "3 of 3", "8.1"], ["Cascade", "2 of 3", "7.5"]],
       proposal: { title: "Draft change requests for the 3 production environments", steps: ["Pick windows from each client's maintenance calendar", "Add boot and block volume backups", "Raise in Jira (Demo University) and ServiceNow (Cascade)"], tier: "write" },
     },
-    "Clean up /u01 on pkhdevapp01": {
+    "Clean up /u01 on dmudevapp01": {
       tools: [
-        { name: "host.disk_usage", args: "host=pkhdevapp01 path=/u01", out: "87% · 18.2 GB free", ms: 610, tier: "read" },
-        { name: "staging.list", args: "host=pkhdevapp01", out: "3 old bundles · 11.4 GB", ms: 540, tier: "read" },
+        { name: "host.disk_usage", args: "host=dmudevapp01 path=/u01", out: "87% · 18.2 GB free", ms: 610, tier: "read" },
+        { name: "staging.list", args: "host=dmudevapp01", out: "3 old bundles · 11.4 GB", ms: 540, tier: "read" },
       ],
       answer: "Three staged bundles are from CPUs already applied here: WebLogic Apr 2026 (4.1 GB), WebLogic Jul 2026 (4.3 GB) and DB RU 19.31 (3.0 GB). Nothing references them. Removing them takes /u01 from 87% to 61%, with room for tonight's 6.4 GB.",
-      proposal: { title: "Delete 3 staged bundles (11.4 GB) on pkhdevapp01", steps: ["Keep the Oct 2026 bundle staged for tonight", "Delete /u01/staging/2026-Apr, 2026-Jul, dbru-19.31", "Re-check free space and post to PSADMIN-872"], tier: "destructive" },
+      proposal: { title: "Delete 3 staged bundles (11.4 GB) on dmudevapp01", steps: ["Keep the Oct 2026 bundle staged for tonight", "Delete /u01/staging/2026-Apr, 2026-Jul, dbru-19.31", "Re-check free space and post to PSADMIN-872"], tier: "destructive" },
     },
-    "Why is pkhprdapp01 CPU high?": {
+    "Why is dmuprdapp01 CPU high?": {
       tools: [
-        { name: "monitoring.query", args: "CpuUtilization[1m]{host=pkhprdapp01}", out: "88% avg · 14 min", ms: 930, tier: "read" },
+        { name: "monitoring.query", args: "CpuUtilization[1m]{host=dmuprdapp01}", out: "88% avg · 14 min", ms: 930, tier: "read" },
         { name: "psadmin.status", args: "domain=HCMPRD", out: "PSAPPSRV 6/6 busy", ms: 1480, tier: "read" },
       ],
       answer: "The 6:30 PM payroll calculation is running. All 6 PSAPPSRV processes are busy and CPU has held at 88% for 14 minutes. Last Thursday's run looked the same and eased by 7:40 PM. No action needed. I'll page the on-call if it is still above 85% at 8:00 PM.",
@@ -393,10 +393,10 @@ export const traceability = [
   { said: "Two-person approval for adding or removing SSH keys", who: "Jordan", where: "SSH access: request cards with a second approver and Jira ticket" },
   { said: "Monitoring module: OCI observability in a single pane of glass", who: "Jordan", where: "Monitoring: host metrics, alarms, source shown as OCI Connector Hub" },
   { said: "Ticketing as a pluggable adapter with a config screen (Jira, ServiceNow)", who: "Jordan, Morgan", where: "Integrations: adapter cards with on-screen configuration" },
-  { said: "Monthly vs quarterly CPU per client", who: "Ashwini", where: "Client cadence chip; patching cadence toggle" },
+  { said: "Monthly vs quarterly CPU per client", who: "Design review", where: "Client cadence chip; patching cadence toggle" },
   { said: "Next phases: Windows, database and PeopleTools patching", who: "Jordan, Alex", where: "Patching: ‘Coming next’ modules" },
   { said: "Works off OCI: on-prem, Azure, AWS", who: "Morgan", where: "Fleet shows cloud per client; Integrations ‘Where environments run’" },
-  { said: "Make it agentic", who: "Bala (future scope)", where: "Agent briefing, plan cards with permission tiers, autonomy levels, agent rows in audit" },
+  { said: "Make it agentic", who: "Design review (future scope)", where: "Agent briefing, plan cards with permission tiers, autonomy levels, agent rows in audit" },
 ];
 
 
@@ -446,31 +446,31 @@ export const jobs = [
   { when: "Yesterday", what: "Apply all", env: "FIN UAT", by: "Riley Chen", result: "done", note: "PSADMIN-866" },
 ];
 export const jobOutput = [
-  "job 41c2 · start all · Demo University HCM DEV · signed, verified by pkr-conn-01",
-  "pkhdevapp01 · psadmin -c boot -d HCMDEV",
+  "job 41c2 · start all · Demo University HCM DEV · signed, verified by dmu-conn-01",
+  "dmudevapp01 · psadmin -c boot -d HCMDEV",
   "  Booting all admin and server processes in /u01/psft/cfg/appserv/HCMDEV/PSTUXCFG",
   "  tmboot: 14 processes started",
-  "pkhdevprcs01 · psadmin -p start -d PSUNX",
+  "dmudevprcs01 · psadmin -p start -d PSUNX",
   "  Process Scheduler Server PSUNX started",
-  "pkhdevweb01 · psadmin -w start -d peoplesoft",
+  "dmudevweb01 · psadmin -w start -d peoplesoft",
   "  WebLogic Server peoplesoft started · RUNNING",
   "status · 3 of 3 domains running",
 ];
 
 // Patching tab: levels read live from each server.
 export const patchHosts = [
-  { host: "pkhdevweb01", roles: "Web (PIA)", pt: "8.62.08", items: [
+  { host: "dmudevweb01", roles: "Web (PIA)", pt: "8.62.08", items: [
     { comp: "os", name: "OS updates", installed: "Oracle Linux 8.10", latest: "42 packages", status: "needed", staged: true, reboot: true },
     { comp: "jdk", name: "JDK", installed: "21.0.12", latest: "21.0.13 Oct 2026 CPU", status: "needed", staged: true },
     { comp: "weblogic", name: "WebLogic", installed: "14.1.2.0.260425", latest: "14.1.2.0 Oct2026 CPU", patch: "38951207", status: "needed", staged: true },
   ] },
-  { host: "pkhdevapp01", roles: "App server", pt: "8.62.08", items: [
+  { host: "dmudevapp01", roles: "App server", pt: "8.62.08", items: [
     { comp: "os", name: "OS updates", installed: "Oracle Linux 8.10", latest: "42 packages", status: "needed", staged: true },
     { comp: "jdk", name: "JDK", installed: "21.0.12", latest: "21.0.13 Oct 2026 CPU", status: "needed", staged: true },
     { comp: "tuxedo", name: "Tuxedo", installed: "22.1.0.0.0 RP048", latest: "22.1.0.0.0 RP052", patch: "39012874", status: "needed", staged: true },
     { comp: "dbclient", name: "Database client", installed: "19.33.0.0", latest: "19.33 Oct 2026 CPU", status: "ok" },
   ] },
-  { host: "pkhdevprcs01", roles: "Process scheduler", pt: "8.62.08", items: [
+  { host: "dmudevprcs01", roles: "Process scheduler", pt: "8.62.08", items: [
     { comp: "os", name: "OS updates", installed: "Oracle Linux 8.10", latest: "42 packages", status: "needed", staged: true },
     { comp: "jdk", name: "JDK", installed: "21.0.12", latest: "21.0.13 Oct 2026 CPU", status: "needed", staged: true },
     { comp: "tuxedo", name: "Tuxedo", installed: "22.1.0.0.0 RP048", latest: "22.1.0.0.0 RP052", patch: "39012874", status: "needed", staged: false },
@@ -492,7 +492,7 @@ export const CHANGE_TYPES = ["Standard", "Normal", "Emergency"];
 
 // Connectors tab.
 export const connectors = [
-  { client: "Demo University", name: "pkr-conn-01", hostname: "pkrjump01", online: true, lastSeen: "12s ago", version: "2.4.1", update: "Up to date", auth: "Certificate", authDetail: "valid until Dec 29, 2026, renews by itself" },
+  { client: "Demo University", name: "dmu-conn-01", hostname: "pkrjump01", online: true, lastSeen: "12s ago", version: "2.4.1", update: "Up to date", auth: "Certificate", authDetail: "valid until Dec 29, 2026, renews by itself" },
   { client: "Northwind College", name: "nwc-conn-01", hostname: "nwcadm01", online: true, lastSeen: "4s ago", version: "2.4.1", update: "Up to date", auth: "Certificate", authDetail: "valid until Jan 20, 2027, renews by itself" },
   { client: "Cascade Health", name: "csh-conn-02", hostname: "cshjump02", online: true, lastSeen: "21s ago", version: "2.3.8", update: "2.4.1 available", canUpdate: true, auth: "Certificate", authDetail: "valid until Dec 02, 2026, renews by itself" },
   { client: "Summit County", name: "smc-conn-01", hostname: "smcadmin", online: false, lastSeen: "3 h ago", version: "2.4.1", update: "Up to date", auth: "Shared secret", authDetail: "switches to a certificate the next time the connector starts" },
@@ -504,7 +504,7 @@ export const signingKey = "ed25519 · SHA256:Mk3v…Qe8T";
 export const clientSettings = {
   oci: { tenancy: "demouoci", region: "us-ashburn-1" },
   jira: {
-    enabled: true, require: "Every environment", deployment: "Jira Cloud", url: "https://astute.atlassian.net", user: "svc-pegasus@beastute.com",
+    enabled: true, require: "Every environment", deployment: "Jira Cloud", url: "https://demo.atlassian.example", user: "svc-pegasus@pegasus.example",
     project: "PSADMIN", issueType: "Change", changeType: "Normal", risk: "Medium", impact: "Moderate", urgency: "Medium",
     submit: "Submit for approval", start: "Implement", done: "Done", approved: "Approved, Ready to implement", rejected: "Rejected, Declined", blockSelf: true,
   },
@@ -532,8 +532,8 @@ export const PERSON_STATUS = ["Active", "Temporary password", "MFA not set up", 
 // The app's existing Console AI: asks the client's OCI Console AI through your own OCI sign-in.
 export const consoleAi = {
   tenancy: "demouoci", region: "us-ashburn-1",
-  q: "Which block volumes attached to pkhdevapp01 have no backup policy?",
-  a: "One: pkhdevapp01-u01 (512 GB, /u01) has no backup policy assigned. The boot volume uses the Bronze policy. You can assign a policy under Block Storage → Block Volumes → pkhdevapp01-u01 → Backup policy.",
+  q: "Which block volumes attached to dmudevapp01 have no backup policy?",
+  a: "One: dmudevapp01-u01 (512 GB, /u01) has no backup policy assigned. The boot volume uses the Bronze policy. You can assign a policy under Block Storage → Block Volumes → dmudevapp01-u01 → Backup policy.",
 };
 
 // "Nothing from today's app is lost": where each existing feature lives in the new designs.
@@ -639,7 +639,7 @@ export const demoAlarms = [
     severity: "critical",
     title: "CPU above 85% for 14 min",
     env: "HCM PRD",
-    host: "pkhprdapp01",
+    host: "dmuprdapp01",
     metric: "cpu",
     value: 88.2,
     threshold: 85,
@@ -655,7 +655,7 @@ export const demoAlarms = [
     severity: "warning",
     title: "Disk /u01 at 87%",
     env: "HCM DEV",
-    host: "pkhdevapp01",
+    host: "dmudevapp01",
     metric: "disk",
     value: 87.0,
     threshold: 85,

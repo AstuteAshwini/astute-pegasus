@@ -49,16 +49,16 @@ export const health = {
 
 // ── Fleet: customer-level alerts (moved here from Mission Control) ───────────────────────────────
 export const customerBriefing = {
-  parker: "HCM DEV is cleared to patch tonight, 12:00–7:00 AM EDT (PSADMIN-872, approved by Alex at 3:31 PM). I'll take boot and block volume backups before anything changes. Two things need you: an SSH key request is waiting for a second approver, and /u01 on pkhdevapp01 is 87% full.",
+  parker: "HCM DEV is cleared to patch tonight, 12:00–7:00 AM EDT (PSADMIN-872, approved by Alex at 3:31 PM). I'll take boot and block volume backups before anything changes. Two things need you: an SSH key request is waiting for a second approver, and /u01 on dmudevapp01 is 87% full.",
   northwind: "CS PRD is one component behind (WebLogic). NWOPS-311 for CS TST is waiting for approval; the Process Scheduler queue on nwcprdprcs01 is rising but within the normal range for term start.",
   cascade: "Connector csh-conn-02 is on 2.3.8 and its certificate expires in 12 days. HCM PRD and TST share CVSS 7.5 in Tuxedo.",
   summit: "The connector has been offline for 3 hours, so every state here is last-known. Summit's network team scheduled work this Saturday.",
 };
 export const customerQueue = [
-  { client: "parker", env: "pkr-hcm-dev", icon: "shield", tone: "cyan", title: "PSADMIN-872 is approved", sub: "HCM DEV · Apply unlocks for the 12:00 AM EDT window", cta: "Open change", to: "patching" },
-  { client: "parker", env: "pkr-hcm-dev", icon: "disk", tone: "orange", title: "/u01 is 87% full on pkhdevapp01", sub: "Tonight's patch needs 6.4 GB · 11.4 GB can be freed", cta: "Ask agent", ask: "Clean up /u01 on pkhdevapp01" },
-  { client: "parker", env: "pkr-hcm-tst", icon: "key", tone: "apricot", title: "SSH key needs a second approver", sub: "Sam Lee · HCM TST · PSADMIN-874", cta: "Review", to: "access" },
-  { client: "parker", env: "pkr-hcm-prd", icon: "cpu", tone: "orange", title: "CPU above 85% on pkhprdapp01", sub: "HCM PRD · 14 min · payroll run", cta: "Ask agent", ask: "Why is pkhprdapp01 CPU high?" },
+  { client: "parker", env: "dmu-hcm-dev", icon: "shield", tone: "cyan", title: "PSADMIN-872 is approved", sub: "HCM DEV · Apply unlocks for the 12:00 AM EDT window", cta: "Open change", to: "patching" },
+  { client: "parker", env: "dmu-hcm-dev", icon: "disk", tone: "orange", title: "/u01 is 87% full on dmudevapp01", sub: "Tonight's patch needs 6.4 GB · 11.4 GB can be freed", cta: "Ask agent", ask: "Clean up /u01 on dmudevapp01" },
+  { client: "parker", env: "dmu-hcm-tst", icon: "key", tone: "apricot", title: "SSH key needs a second approver", sub: "Sam Lee · HCM TST · PSADMIN-874", cta: "Review", to: "access" },
+  { client: "parker", env: "dmu-hcm-prd", icon: "cpu", tone: "orange", title: "CPU above 85% on dmuprdapp01", sub: "HCM PRD · 14 min · payroll run", cta: "Ask agent", ask: "Why is dmuprdapp01 CPU high?" },
   { client: "northwind", env: "nwc-cs-tst", icon: "shield", tone: "apricot", title: "NWOPS-311 waiting for approval", sub: "CS TST · Sat 10:00 PM MST window", cta: "Open change", to: "patching" },
   { client: "cascade", env: null, icon: "refresh", tone: "apricot", title: "Connector 2.3.8 → 2.4.1", sub: "Update available · certificate expires in 12 days", cta: "Update", to: "connectors" },
   { client: "summit", env: null, icon: "offline", tone: "silver", title: "Connector offline for 3 h", sub: "On-prem · last seen 4:12 PM EDT", cta: "Diagnose", ask: "Why is the Summit connector offline?" },
@@ -66,39 +66,39 @@ export const customerQueue = [
 
 // ── Per-environment detail for the large tiles ───────────────────────────────────────────────────
 const JIRA = {
-  "pkr-hcm-dev": { key: "PSADMIN-872", status: "approved", title: "Oct 2026 CPU · Linux, WebLogic, JDK, Tuxedo" },
-  "pkr-hcm-tst": { key: "PSADMIN-874", status: "pending", title: "SSH key for Sam Lee" },
-  "pkr-hcm-prd": { key: "PSADMIN-879", status: "pending", title: "Oct 2026 CPU · production, after TST sign-off" },
-  "pkr-fin-uat": { key: "PSADMIN-866", status: "applied", title: "Sep 2026 bundle applied" },
+  "dmu-hcm-dev": { key: "PSADMIN-872", status: "approved", title: "Oct 2026 CPU · Linux, WebLogic, JDK, Tuxedo" },
+  "dmu-hcm-tst": { key: "PSADMIN-874", status: "pending", title: "SSH key for Sam Lee" },
+  "dmu-hcm-prd": { key: "PSADMIN-879", status: "pending", title: "Oct 2026 CPU · production, after TST sign-off" },
+  "dmu-fin-uat": { key: "PSADMIN-866", status: "applied", title: "Sep 2026 bundle applied" },
   "nwc-cs-tst": { key: "NWOPS-311", status: "pending", title: "Oct 2026 CPU · CS TST" },
   "csh-hcm-tst": { key: "CHG0041877", status: "draft", title: "Oct 2026 CPU · Tuxedo RP052" },
 };
 const ALERTS = {
-  "pkr-hcm-dev": [{ sev: "warning", text: "/u01 87% full on pkhdevapp01" }],
-  "pkr-hcm-prd": [{ sev: "critical", text: "CPU above 85% on pkhprdapp01 · 14 min" }],
+  "dmu-hcm-dev": [{ sev: "warning", text: "/u01 87% full on dmudevapp01" }],
+  "dmu-hcm-prd": [{ sev: "critical", text: "CPU above 85% on dmuprdapp01 · 14 min" }],
   "nwc-cs-prd": [{ sev: "info", text: "Process Scheduler queue rising" }],
   "smc-fin-dev": [{ sev: "warning", text: "Connector offline · state is last-known" }],
   "smc-fin-prd": [{ sev: "warning", text: "Connector offline · state is last-known" }],
   "smc-hcm-prd": [{ sev: "warning", text: "Connector offline · state is last-known" }],
 };
 const TASKS = {
-  "pkr-hcm-dev": ["Download the last update (1 of 4)", "Free space on /u01 before 12:00 AM"],
-  "pkr-hcm-tst": ["Second approver for an SSH key"],
-  "pkr-hcm-prd": ["Plan the Oct CPU after TST sign-off"],
-  "pkr-cs-dev": ["Patch levels not checked for 3 days"],
+  "dmu-hcm-dev": ["Download the last update (1 of 4)", "Free space on /u01 before 12:00 AM"],
+  "dmu-hcm-tst": ["Second approver for an SSH key"],
+  "dmu-hcm-prd": ["Plan the Oct CPU after TST sign-off"],
+  "dmu-cs-dev": ["Patch levels not checked for 3 days"],
   "nwc-cs-tst": ["Approval for NWOPS-311"],
   "csh-hcm-prd": ["Raise a change for Tuxedo RP052"],
 };
 const SCHEDULE = {
-  "pkr-hcm-dev": "Patch window tonight 12:00–7:00 AM EDT",
-  "pkr-hcm-tst": "Always on",
-  "pkr-hcm-prd": "OCI host maintenance Sun 2:00 AM EDT",
-  "pkr-cs-dev": "Off Thu & Fri · starts Sat 12:00 AM",
-  "pkr-cs-prd": "Always on · OCI backup 2:00 AM",
-  "pkr-fin-uat": "Weekdays 7 AM–7 PM",
+  "dmu-hcm-dev": "Patch window tonight 12:00–7:00 AM EDT",
+  "dmu-hcm-tst": "Always on",
+  "dmu-hcm-prd": "OCI host maintenance Sun 2:00 AM EDT",
+  "dmu-cs-dev": "Off Thu & Fri · starts Sat 12:00 AM",
+  "dmu-cs-prd": "Always on · OCI backup 2:00 AM",
+  "dmu-fin-uat": "Weekdays 7 AM–7 PM",
   "nwc-cs-tst": "Nightly stop 8 PM–6 AM MST",
 };
-const UPTIME = { "pkr-hcm-prd": 99.97, "pkr-cs-prd": 99.99, "nwc-cs-prd": 99.92, "nwc-fin-prd": 100, "csh-hcm-prd": 99.95, "csh-elm-prd": 99.98, "smc-fin-prd": 99.61, "smc-hcm-prd": 99.7 };
+const UPTIME = { "dmu-hcm-prd": 99.97, "dmu-cs-prd": 99.99, "nwc-cs-prd": 99.92, "nwc-fin-prd": 100, "csh-hcm-prd": 99.95, "csh-elm-prd": 99.98, "smc-fin-prd": 99.61, "smc-hcm-prd": 99.7 };
 const SLA = { PRD: 99.9, UAT: 99.5, TST: 99.0, DEV: 98.0 };
 
 let seed = 100;
@@ -113,23 +113,23 @@ export function envExtras(e) {
   }
   const servers = serversFor(e).map((s, i) => {
     const base = s.role === "app" ? 48 : s.role === "web" ? 30 : 36;
-    const hot = e.id === "pkr-hcm-prd" && i === 2;
+    const hot = e.id === "dmu-hcm-prd" && i === 2;
     const off = s.state !== "running";
     return {
       ...s,
       cpu: off ? Array(48).fill(2) : series(e.id.length * 7 + i * 13, 48, hot ? 64 : base, 18, hot ? 0.5 : 0),
       mem: off ? Array(48).fill(2) : series(e.id.length * 5 + i * 11, 48, base + 22, 7),
-      disk: e.id === "pkr-hcm-dev" && s.role === "app" ? 87 : 38 + ((s.host.length * 7 + i * 9) % 30),
+      disk: e.id === "dmu-hcm-dev" && s.role === "app" ? 87 : 38 + ((s.host.length * 7 + i * 9) % 30),
     };
   });
   seed++;
   const uptime = UPTIME[e.id] ?? (e.state === "stopped" ? null : e.tier === "DEV" ? 99.4 : 99.8);
   // 30 days, oldest first: "up" | "partial" | "down" | "planned"
   const days = Array.from({ length: 30 }, (_, d) => {
-    if (e.id === "pkr-hcm-prd" && d === 17) return "partial";
+    if (e.id === "dmu-hcm-prd" && d === 17) return "partial";
     if (e.id === "smc-fin-prd" && (d === 9 || d === 29)) return d === 29 ? "down" : "partial";
     if (e.tier !== "PRD" && d % 7 === 5) return "planned";
-    if (e.id === "pkr-hcm-dev" && d === 29) return "planned";
+    if (e.id === "dmu-hcm-dev" && d === 29) return "planned";
     return "up";
   });
   return {
@@ -139,7 +139,7 @@ export function envExtras(e) {
     schedule: SCHEDULE[e.id] || (e.tier === "PRD" ? "Always on" : "No schedule"),
     jira: JIRA[e.id] || null,
     uptime, sla: SLA[e.tier] ?? 99, days,
-    incidents: e.id === "pkr-hcm-prd" ? [{ when: "Oct 12, 2:14 AM", dur: "11 min", what: "App server restarted after a Tuxedo IPC limit (counted against SLA)" }]
+    incidents: e.id === "dmu-hcm-prd" ? [{ when: "Oct 12, 2:14 AM", dur: "11 min", what: "App server restarted after a Tuxedo IPC limit (counted against SLA)" }]
       : e.id === "smc-fin-prd" ? [{ when: "Oct 21", dur: "2 h 40 min", what: "Datacenter network outage" }, { when: "Today", dur: "3 h, ongoing", what: "Connector offline: state unknown, not counted until confirmed" }] : [],
   };
 }
@@ -170,7 +170,7 @@ export function logLines(server, file) {
     ["19:11:58", "INFO", `<BEA-000365> Server state changed to RUNNING (${h})`],
     ["19:12:02", "INFO", "PSPIA: user PS signed in from 10.0.8.14"],
     ["19:12:05", "WARN", "<BEA-101162> User defined listener failed: session timeout 1200s exceeded for 3 sessions"],
-    ["19:12:09", "INFO", "Jolt connection pool: 12 of 20 in use (pkhdevapp01:9033)"],
+    ["19:12:09", "INFO", "Jolt connection pool: 12 of 20 in use (dmudevapp01:9033)"],
     ["19:12:11", "ERROR", "<BEA-101020> Servlet failed with an IOException: client closed connection (/psc/ps/EMPLOYEE/HRMS/c/…)"],
     ["19:12:14", "INFO", "Health check OK: signon page answered in 412 ms"],
   ];

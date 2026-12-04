@@ -77,7 +77,7 @@ export default function RequestApproval({ open, onClose, picked, servers }) {
               <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-orange/30 bg-orange/[0.06] px-3 py-2.5 text-[12px] leading-[18px]">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-risk" />
                 <div className="flex-1 text-muted">
-                  <b className="font-medium text-fg">/u01 on pkhdevapp01 is 87% full.</b> The patch fits (needs 6.4 GB of 18.2 GB), but backups and logs will be tight.
+                  <b className="font-medium text-fg">/u01 on dmudevapp01 is 87% full.</b> The patch fits (needs 6.4 GB of 18.2 GB), but backups and logs will be tight.
                   <button className="mt-1 flex items-center gap-1 font-medium text-accent hover:underline"><Sparkle className="size-3" />Have the agent free 11.4 GB of old bundles first</button>
                 </div>
               </div>

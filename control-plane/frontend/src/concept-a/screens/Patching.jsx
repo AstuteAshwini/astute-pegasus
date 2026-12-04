@@ -82,7 +82,7 @@ function DemoPatching() {
         </div>
 
         <div className="space-y-5 @5xl:col-span-4">
-          <Preflight onFree={() => askAgent("Clean up /u01 on pkhdevapp01")} toStage={toStage} />
+          <Preflight onFree={() => askAgent("Clean up /u01 on dmudevapp01")} toStage={toStage} />
           <Panel>
             <PanelHead icon={FileText} title="Oracle releases and checks" />
             <div className="space-y-2.5 px-6 pb-4 text-[12.5px]">
@@ -115,7 +115,7 @@ function DemoPatching() {
       <RequestApproval open={requesting} onClose={() => setRequesting(false)} picked={picked} servers={servers} />
       <Confirm open={confirmApply} onClose={() => setConfirmApply(false)} title="Apply all outstanding updates to HCM DEV?" cta="Apply"
         onConfirm={() => { setConfirmApply(false); setRunning(true); }}>
-        <p>This takes HCM DEV down once: every domain is stopped, Pegasus checks nothing is still running, then applies in order: OS updates (sudo yum -y update) on all 3 servers; JDK 21.0.13; WebLogic Oct2026 CPU on pkhdevweb01; Tuxedo RP052 on pkhdevapp01, pkhdevprcs01. Each middleware home is backed up first, and the boot and block volumes before that. If a step fails the rest are skipped, and the domains are started again either way.</p>
+        <p>This takes HCM DEV down once: every domain is stopped, Pegasus checks nothing is still running, then applies in order: OS updates (sudo yum -y update) on all 3 servers; JDK 21.0.13; WebLogic Oct2026 CPU on dmudevweb01; Tuxedo RP052 on dmudevapp01, dmudevprcs01. Each middleware home is backed up first, and the boot and block volumes before that. If a step fails the rest are skipped, and the domains are started again either way.</p>
         <p className="mt-2">Approved under PSADMIN-872 by Alex M.; the result is posted back to the ticket.</p>
         <label className="mt-3 flex items-start gap-2 text-fg"><input type="checkbox" defaultChecked className="mt-1 accent-[#0B89A1]" />Reboot servers where Linux says it's needed (after all updates, before PeopleSoft starts)</label>
       </Confirm>
@@ -302,9 +302,9 @@ function PlanBar({ picked, matches, servers, top, onRequest }) {
 }
 
 const PRE = [
-  { icon: PlugZap, label: "Connector online", meta: "pkr-conn-01 · 12s ago", state: "ok" },
+  { icon: PlugZap, label: "Connector online", meta: "dmu-conn-01 · 12s ago", state: "ok" },
   { icon: Archive, label: "Patches downloaded", meta: "to /u01/staging on every server", state: "staged" },
-  { icon: HardDrive, label: "Disk space on pkhdevapp01", meta: "/u01 87% · 18.2 GB free, needs 6.4 GB", state: "warn" },
+  { icon: HardDrive, label: "Disk space on dmudevapp01", meta: "/u01 87% · 18.2 GB free, needs 6.4 GB", state: "warn" },
   { icon: DatabaseBackup, label: "Boot volume backups", meta: "OCI · 3 volumes, at window start", state: "ok", isNew: true },
   { icon: DatabaseBackup, label: "Block volume backups", meta: "OCI · /u01 on 3 hosts", state: "ok", isNew: true },
   { icon: Clock3, label: "Weekly plan", meta: "7:00 PM stop skipped tonight", state: "ok" },
@@ -315,7 +315,7 @@ function Preflight({ onFree, toStage }) {
     <Panel>
       <PanelHead icon={ShieldCheck} title="Pre-flight for tonight" action={<Pill tone="apricot">{toStage.length ? 2 : 1} to check</Pill>} />
       <ul className="space-y-0.5 px-3 pb-3">
-        {PRE.map((p0, i) => { const p = p0.state === "staged" ? { ...p0, state: toStage.length ? "warn" : "ok", meta: toStage.length ? `${toStage.length} still to download (Tuxedo on pkhdevprcs01)` : p0.meta } : p0; return (
+        {PRE.map((p0, i) => { const p = p0.state === "staged" ? { ...p0, state: toStage.length ? "warn" : "ok", meta: toStage.length ? `${toStage.length} still to download (Tuxedo on dmudevprcs01)` : p0.meta } : p0; return (
           <motion.li key={p.label} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.15 + i * 0.05, ease }}
             className={cx("flex items-start gap-3 rounded-xl px-2 py-2", p.state === "warn" && "bg-orange/[0.06] ring-1 ring-orange/25")}>
             <span className={cx("mt-0.5 grid size-6 shrink-0 place-items-center rounded-full", p.state === "ok" ? "bg-accent/15 text-accent" : "bg-orange/15 text-risk")}>

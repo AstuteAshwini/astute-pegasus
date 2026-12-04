@@ -222,7 +222,7 @@ export default function SignIn() {
                     )}
                     {showPw && (
                       <>
-                        <Field label="Email"><input className={inputCls} type="email" autoComplete="username" autoFocus={!adminsOnly} {...(live ? { value: f.email, onChange: set("email") } : { defaultValue: "arvind@beastute.com" })} /></Field>
+                        <Field label="Email"><input className={inputCls} type="email" autoComplete="username" autoFocus={!adminsOnly} {...(live ? { value: f.email, onChange: set("email") } : { defaultValue: "alex.morgan@pegasus.example" })} /></Field>
                         <Field label="Password" hint="12 characters or more."><input className={inputCls} type="password" autoComplete="current-password" {...(live ? { value: f.password, onChange: set("password") } : { defaultValue: "••••••••••••••" })} /></Field>
                         {!live && <label className="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} className="accent-[#0B89A1]" />Show the first-time setup (temporary password)</label>}
                         <Button type="submit" variant={adminsOnly ? "secondary" : "primary"} size="lg" className="w-full" iconRight={busy ? Loader2 : ArrowRight} disabled={busy}>Continue</Button>

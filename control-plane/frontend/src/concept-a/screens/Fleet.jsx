@@ -328,7 +328,7 @@ function CustomerSummary({ c, onOci, onOpenEnv }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {c.id === "parker" && <Button size="sm" variant="cyan" icon={Sparkle} onClick={() => askAgent("Clean up /u01 on pkhdevapp01")}>Clean up /u01 on pkhdevapp01</Button>}
+            {c.id === "parker" && <Button size="sm" variant="cyan" icon={Sparkle} onClick={() => askAgent("Clean up /u01 on dmudevapp01")}>Clean up /u01 on dmudevapp01</Button>}
             <Button size="sm" onClick={() => setAgentOpen(true)}>Open the agent</Button>
             <span className="ml-auto">{live
               ? <button onClick={onOci} className="flex items-center gap-1.5 rounded-full border border-teal/40 bg-teal/10 px-2.5 py-1 text-[11.5px] text-fg hover:border-teal day:bg-white"><Radio className="size-3 text-accent" />Live from OCI · synced {live.synced}</button>
@@ -712,8 +712,8 @@ function Discover({ open, onClose }) {
   const [csv, setCsv] = useState(false);
   const go = () => { setPhase("scanning"); setTimeout(() => setPhase("done"), 1800); };
   const found = [
-    { ip: "10.0.4.21", host: "pkhuatweb01", owner: "psadm2", fp: "SHA256:8vQe…nT2w", domains: ["web · peoplesoft"] },
-    { ip: "10.0.4.22", host: "pkhuatapp01", owner: "psadm2", fp: "SHA256:Hq3k…Zp7c", domains: ["app · HCMUAT", "prcs · PSUNX"] },
+    { ip: "10.0.4.21", host: "dmuuatweb01", owner: "psadm2", fp: "SHA256:8vQe…nT2w", domains: ["web · peoplesoft"] },
+    { ip: "10.0.4.22", host: "dmuuatapp01", owner: "psadm2", fp: "SHA256:Hq3k…Zp7c", domains: ["app · HCMUAT", "prcs · PSUNX"] },
   ];
   return (
     <Drawer open={open} onClose={() => { onClose(); setPhase("form"); setTrusted(false); }} width={620} eyebrow="Add servers" title="Discover from IP addresses"
