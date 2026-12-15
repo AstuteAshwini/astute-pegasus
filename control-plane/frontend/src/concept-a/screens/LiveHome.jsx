@@ -1,5 +1,6 @@
 // Mission Control on live data: KPI row, Needs you, Fleet briefing, Health monitor,
 // Fleet constellation + Instance panel, Next 24 hours, and Exposure by component.
+import { certNeedsAttention } from "../parts/LiveCertificates.jsx";
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import {
@@ -85,7 +86,7 @@ export default function LiveHome() {
       };
     });
     const warn = x.certs?.warn_days ?? 30;
-    const certsBad = (x.certs?.certs || []).filter((r) => r.error || (r.days_left != null && r.days_left <= warn));
+    const certsBad = (x.certs?.certs || []).filter((r) => certNeedsAttention(r, warn));
     const accessPending = (x.access?.requests || []).filter((r) => r.status === "pending");
     const allOpenAlarms = (x.alarms?.alarms || []).filter((a) => a.state === "open");
     const unackedAlarms = allOpenAlarms.filter((a) => !a.acked_by);
@@ -94,7 +95,7 @@ export default function LiveHome() {
     const schedules = x.schedules?.schedules || [];
     const failed = (c.jobs || []).filter((j) => ["failed", "expired"].includes(j.status) && Date.now() - new Date(j.created_at) < 86400000);
     return {
-      c, domains, running, envPatch, certsBad, accessPending,
+      c, domains, running, envPatch, certsBad, certWarn: warn, accessPending,
       allOpenAlarms, openAlarms: unackedAlarms, usageHosts, uptimeEnvs, schedules, failed,
       outstanding: envPatch.reduce((n, p) => n + (p.outstanding || 0), 0),
       behind: envPatch.filter((p) => p.outstanding).length,
@@ -130,7 +131,7 @@ export default function LiveHome() {
     for (const p of r.envPatch) if (p.outstanding) items.push({ rank: p.top >= 9 ? 1 : 2, icon: ShieldCheck, tone: sevTone(p.top), text: `${r.c.name} · ${p.env.name}: ${p.outstanding} update${p.outstanding === 1 ? "" : "s"} outstanding (${p.comps.join(", ")})${p.top ? `, highest CVSS ${p.top.toFixed(1)}` : ""}`, act: "Patching", go: () => open("patching") });
     for (const t of r.tickets) items.push({ rank: 2, icon: Ticket, tone: t.status === "approved" ? "cyan" : "apricot", text: `${r.c.name} · ${t.env}: ${t.jira_key} ${t.status === "approved" ? "approved, ready to apply" : "waiting for approval"}`, act: "Patching", go: () => open("patching") });
     for (const a of r.accessPending) items.push({ rank: 2, icon: KeyRound, tone: "apricot", text: `${r.c.name}: SSH access request from ${a.requested_by} (${a.summary})`, act: "SSH access", go: () => open("access") });
-    for (const k of r.certsBad) items.push({ rank: k.error ? 2 : k.days_left <= 7 ? 1 : 2, icon: Lock, tone: k.days_left <= 7 ? "orange" : "apricot", text: `${r.c.name}: certificate for ${k.host} ${k.error ? `couldn't be checked (${k.error})` : `expires in ${k.days_left} days`}`, act: "Monitoring", go: () => open("monitoring") });
+    for (const k of r.certsBad) items.push({ rank: k.error ? 2 : k.days_left <= 7 ? 1 : 2, icon: Lock, tone: k.days_left <= 7 ? "orange" : "apricot", text: `${r.c.name}: certificate for ${k.host} ${k.error ? `couldn't be checked (${k.error})` : k.days_left <= r.certWarn ? (k.days_left < 0 ? `expired ${-k.days_left} days ago` : `expires in ${k.days_left} days`) : `isn't trusted (${k.trust_problem || 'check the issuer'})`}`, act: "Monitoring", go: () => open("monitoring") });
     if (r.failed.length) items.push({ rank: 3, icon: History, tone: "apricot", text: `${r.c.name}: ${r.failed.length} job${r.failed.length === 1 ? "" : "s"} failed in the last 24 hours (${r.failed[0].title}${r.failed.length > 1 ? ", …" : ""})`, act: "Monitoring", go: () => open("monitoring") });
     for (const p of r.envPatch) if (p.outstanding === 0 && !p.read) items.push({ rank: 4, icon: ShieldCheck, tone: "neutral", text: `${r.c.name} · ${p.env.name}: patch levels never read`, act: "Patching", go: () => open("patching") });
   }
