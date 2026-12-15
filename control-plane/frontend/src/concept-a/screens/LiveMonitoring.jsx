@@ -118,7 +118,9 @@ function ClientMonitoring({ client }) {
 
   const domains = client.envs.flatMap((e) => e.servers.map((s) => ({ ...s, env: e.name, tier: e.tier })));
   const notRunning = domains.filter((d) => d.state !== "running");
-  const failed = (client.jobs || []).filter((j) => ["failed", "expired"].includes(j.status)).slice(0, 8);
+  const failed = (client.jobs || []).filter((j) => ["failed", "expired"].includes(j.status));
+  const [jobFilter, setJobFilter] = useState("all");
+  const shownJobs = jobFilter === "failed" ? failed : (client.jobs || []);
   const con = client.connector;
   const c = certs.data;
   const warnDays = c?.warn_days ?? 30;
@@ -305,12 +307,13 @@ function ClientMonitoring({ client }) {
             </div>
           </Panel>
           <Panel>
-            <PanelHead icon={History} title="Failed jobs" />
-            <ul className="px-3 pb-3">
-              {!failed.length && <li className="px-3 pb-2 text-[12.5px] text-muted/80">None among the latest jobs.</li>}
-              {failed.map((j) => (
+            <PanelHead icon={History} title="Recent jobs" meta={failed.length ? `${failed.length} failed among the latest` : "Everything run for this customer, newest first"}
+              action={<Segmented layoutId="jobs-filter" value={jobFilter} onChange={setJobFilter} options={[{ value: "all", label: "All" }, { value: "failed", label: "Failed" }]} />} />
+            <ul className="max-h-[420px] overflow-y-auto px-3 pb-3">
+              {!shownJobs.length && <li className="px-3 pb-2 text-[12.5px] text-muted/80">{jobFilter === "failed" ? "None among the latest jobs." : "No jobs yet."}</li>}
+              {shownJobs.map((j) => (
                 <li key={j.id}><button onClick={() => setJob({ id: j.id, what: j.title, env: j.environment || client.name, by: j.created_by })} className="flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left text-[12.5px] hover:bg-fg/[0.03]">
-                  <Pill tone="orange">{j.status}</Pill><span className="min-w-0 flex-1"><span className="block text-fg">{j.title}</span><span className="block text-[11.5px] text-muted/80">{j.note || ""} {ago(j.created_at)} · {j.created_by}</span></span>
+                  <Pill tone={JOB_TONE[j.status] || "neutral"}>{j.status}</Pill><span className="min-w-0 flex-1"><span className="block text-fg">{j.title}</span><span className="block text-[11.5px] text-muted/80">{j.note || ""} {ago(j.created_at)} · {j.created_by}</span></span>
                 </button></li>
               ))}
             </ul>
@@ -408,6 +411,8 @@ function HostTile({ h, selected, onSelect }) {
     </button>
   );
 }
+
+const JOB_TONE = { done: "teal", succeeded: "teal", ok: "teal", running: "apricot", queued: "neutral", failed: "orange", expired: "orange", cancelled: "neutral" };
 
 function Stat({ icon: Icon, label, value, foot, bad, onClick }) {
   return (

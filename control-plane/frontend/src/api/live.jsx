@@ -88,7 +88,7 @@ export function mapClient(detail, statesResp) {
   const oci = detail.oci_console;
   return {
     id: detail.id, name: detail.name, code: initials(detail.name), live: true,
-    cloud: oci ? "OCI" : "", region: oci?.region || "", ociUrl: oci?.url || null, tz: detail.time_zone || "",
+    cloud: oci ? "OCI" : "", region: oci?.region || "", ociUrl: oci?.url || null, ociTenancy: oci?.tenancy || "", tz: detail.time_zone || "",
     connector: mapConnector(detail.connectors || []), ticketing: detail.ticketing || "", cadence: "", people: null,
     envs, jobs: detail.jobs || [], checking: !!statesResp?.checking, lastAuto: statesResp?.last_auto || null,
     online: !!statesResp?.online,

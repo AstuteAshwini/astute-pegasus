@@ -585,6 +585,12 @@ function StartOrderPanel({ client, run }) {
               ); })}
             </tbody>
           </table>
+          {e.servers.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="ghost" onClick={() => { let n = 0; setStages(Object.fromEntries(e.servers.map((s) => [`${s.ip || s.host}|${s.role}|${s.domain}`, String(++n)]))); }}>Number in listed order</Button>
+              <Button size="sm" variant="ghost" onClick={() => setStages(Object.fromEntries(e.servers.map((s) => [`${s.ip || s.host}|${s.role}|${s.domain}`, ""])))}>Use the usual order</Button>
+            </div>
+          )}
         </div>
         <div className="flex flex-col">
           <Field label="Manual steps after start" hint="One per line. Shown on the environment so operators don't miss them."><textarea rows={6} className={cx(inputCls, "h-auto py-2")} value={manual} onChange={(x) => setManual(x.target.value)} /></Field>

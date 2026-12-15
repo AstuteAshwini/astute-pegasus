@@ -110,6 +110,10 @@ function WeeklyPlan({ cid, envs, env, onEnv, onSaved, onError }) {
     get(`/api/clients/${cid}/schedules/weekly?environment=${encodeURIComponent(e.name)}`).then((r) => { setPlan(r.plan); if (r.tz) setTz(r.tz); }).catch((x) => onError(x.message));
   }, [cid, e.name]);
   const set = (d, k) => (ev) => setPlan((p) => p.map((r) => (r.day === d ? { ...r, [k]: ev.target.value } : r)));
+  // Same presets as the old page. Day 0 is Monday.
+  const fill = (kind) => setPlan((p) => p.map((r) => ({ ...r,
+    start: kind === "office" ? (r.day < 5 ? "07:00" : "") : kind === "nights" ? "06:00" : "",
+    stop: kind === "office" ? (r.day < 5 ? "19:00" : "") : kind === "nights" ? "20:00" : "" })));
   const save = async (confirmed) => {
     setBusy(true); setConfirm(false);
     try { onSaved(await put(`/api/clients/${cid}/schedules/weekly`, { environment: e.name, tz, plan, confirm: confirmed ? e.name : undefined })); }
@@ -124,6 +128,14 @@ function WeeklyPlan({ cid, envs, env, onEnv, onSaved, onError }) {
           <Field label="Environment"><select className={inputCls} value={e.name} onChange={(x) => onEnv(x.target.value)}>{envs.map((v) => <option key={v.name} className="bg-raised">{v.name}</option>)}</select></Field>
           <Field label="Time zone"><select className={inputCls} value={tz} onChange={(x) => setTz(x.target.value)}>{ZONES.map((z) => <option key={z} className="bg-raised">{z}</option>)}</select></Field>
         </div>
+        {plan && (
+          <div className="flex flex-wrap items-center gap-2 text-[12px]">
+            <span className="text-muted/80">Fill in:</span>
+            <Button size="sm" variant="ghost" onClick={() => fill("office")}>Weekdays 7am–7pm, weekends off</Button>
+            <Button size="sm" variant="ghost" onClick={() => fill("nights")}>Stop every night at 8pm, start at 6am</Button>
+            <Button size="sm" variant="ghost" onClick={() => fill("clear")}>Clear</Button>
+          </div>
+        )}
         {!plan ? <Loading /> : (
           <table className="w-full text-[12.5px]">
             <thead className="text-left text-[11px] uppercase tracking-[0.1em] text-muted/70"><tr><th className="py-1.5 font-medium">Day</th><th className="py-1.5 font-medium">Start</th><th className="py-1.5 font-medium">Stop</th></tr></thead>

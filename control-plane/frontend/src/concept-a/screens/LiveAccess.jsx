@@ -50,8 +50,9 @@ function ClientAccess({ client }) {
       return false;
     }
   };
-  const decide = (r, how) => run(async () => {
-    const res = await post(`/api/access-requests/${r.id}/${how}`, {});
+  const [rejecting, setRejecting] = useState(null);
+  const decide = (r, how, body = {}) => run(async () => {
+    const res = await post(`/api/access-requests/${r.id}/${how}`, body);
     if (res.job) setJob({ id: res.job, what: r.summary, env: client.name, by: "you", onDone: reload });
     reload();
   }, how === "approve" ? "Approved; the change is running." : how === "reject" ? "Rejected." : "Withdrawn.").catch(() => {});
@@ -114,12 +115,12 @@ function ClientAccess({ client }) {
                     <Pill tone={REQ_TONE[r.status]}>{r.status}</Pill>
                     <div className="min-w-0 flex-1">
                       <div className="text-fg">{r.summary} <span className="text-muted">on {r.environments.join(", ")}</span></div>
-                      <div className="text-[11.5px] text-muted/80">{r.note} · by {r.requested_by} {ago(r.requested_at)}{r.expires_on ? ` · ends ${r.expires_on}` : ""}{r.decided_by ? ` · ${r.status} by ${r.decided_by}` : ""}</div>
+                      <div className="text-[11.5px] text-muted/80">{r.note} · by {r.requested_by} {ago(r.requested_at)}{r.expires_on ? ` · ends ${r.expires_on}` : ""}{r.decided_by ? ` · ${r.status} by ${r.decided_by}` : ""}{r.decision_note ? `: ${r.decision_note}` : ""}</div>
                       {r.jira_key && <a href={r.jira_url} target="_blank" rel="noopener" className="inline-flex items-center gap-1 font-mono text-[11.5px] text-accent">{r.jira_key}<ExternalLink className="size-3" />{r.jira_status && <span className="font-sans text-muted"> · {r.jira_status}</span>}</a>}
                     </div>
                     <span className="flex gap-3 whitespace-nowrap">
                       {r.can_decide && <><button onClick={() => approveWithConfirm(r)} className="inline-flex items-center gap-1 text-accent hover:underline"><Check className="size-3.5" />Approve</button>
-                        <button onClick={() => decide(r, "reject")} className="inline-flex items-center gap-1 text-risk/80 hover:text-risk"><X className="size-3.5" />Reject</button></>}
+                        <button onClick={() => setRejecting({ r, note: "" })} className="inline-flex items-center gap-1 text-risk/80 hover:text-risk"><X className="size-3.5" />Reject</button></>}
                       {r.status === "pending" && r.mine && !r.jira_key && <span className="text-[11.5px] text-muted/70">Waiting for another admin</span>}
                       {r.can_withdraw && <button onClick={() => decide(r, "withdraw")} className="text-muted hover:text-fg">Withdraw</button>}
                     </span>
@@ -156,6 +157,12 @@ function ClientAccess({ client }) {
           access({ ...c.body, confirm: c.expected }, c.what);
         }}>
         {confirm?.remove ? `Takes the key off ${confirm.remove.servers.length} server${confirm.remove.servers.length === 1 ? "" : "s"}${approval ? ", once another person approves" : ""}.` : confirm?.expected ? `This touches production. Type ${confirm.expected} to go ahead.` : ""}
+      </Confirm>
+      <Confirm open={!!rejecting} onClose={() => setRejecting(null)} danger title="Reject this request?" cta="Reject"
+        onConfirm={() => { const x = rejecting; setRejecting(null); decide(x.r, "reject", { note: x.note.trim() }); }}>
+        <p>Nothing changes on the servers. {rejecting?.r?.requested_by || "The requester"} sees the reason you give.</p>
+        <textarea className={cx(inputCls, "mt-3 min-h-[76px]")} maxLength={300} autoFocus placeholder="Why is it rejected?"
+          value={rejecting?.note || ""} onChange={(e) => setRejecting((x) => ({ ...x, note: e.target.value }))} />
       </Confirm>
       <JobConsole job={job} onClose={() => setJob(null)} />
     </div>
