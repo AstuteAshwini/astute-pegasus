@@ -163,7 +163,7 @@ export default function Fleet() {
               {one && (
                 <div className="mb-3 flex flex-wrap items-center gap-2">
                   {c.cloud && <Pill icon={Cloud}>{c.cloud}{c.region ? ` · ${c.region}` : ""}</Pill>}{c.cadence && <Pill tone="cream">{c.cadence}</Pill>}{c.ticketing && <Pill>{c.ticketing}</Pill>}
-                  {c.cloud === "OCI" && <span className="ml-auto flex gap-2"><Button size="sm" variant="ghost" icon={ExternalLink} onClick={() => c.ociUrl && window.open(c.ociUrl, "_blank", "noopener")}>Open OCI Console</Button>{!live && <Button size="sm" variant="ghost" icon={Bot} onClick={openConsoleAi}>Console AI</Button>}</span>}
+                  {c.cloud === "OCI" && <span className="ml-auto flex gap-2"><Button size="sm" variant="ghost" icon={ExternalLink} onClick={() => c.ociUrl && window.open(c.ociUrl, "_blank", "noopener")}>Open OCI Console</Button>{(!live || c.ociTenancy) && <Button size="sm" variant="ghost" icon={Bot} onClick={() => openConsoleAi(live ? { live: true, id: c.id, name: c.name, tenancy: c.ociTenancy, region: c.region, url: c.ociUrl } : undefined)}>Console AI</Button>}</span>}
                 </div>
               )}
               {envs.length

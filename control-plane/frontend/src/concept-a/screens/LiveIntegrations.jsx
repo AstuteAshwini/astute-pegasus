@@ -186,6 +186,9 @@ function Configure({ system, client, state, onClose, onChanged }) {
             <Field label="Project key"><input className={inputCls} value={f.project} onChange={set("project")} placeholder="CHG" /></Field>
             <Field label="Issue type"><input className={inputCls} value={f.issue_type} onChange={set("issue_type")} /></Field>
             <Field label="Change type"><input className={inputCls} value={f.change_type} onChange={set("change_type")} /></Field>
+            <Field label="Change risk" hint="Low, Medium, High… blank leaves it to Jira"><input className={inputCls} value={f.change_risk || ""} onChange={set("change_risk")} /></Field>
+            <Field label="Impact" hint="Blank leaves it to Jira"><input className={inputCls} value={f.impact || ""} onChange={set("impact")} /></Field>
+            <Field label="Urgency" hint="Blank leaves it to Jira"><input className={inputCls} value={f.urgency || ""} onChange={set("urgency")} /></Field>
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-3">

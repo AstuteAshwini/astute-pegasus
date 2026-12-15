@@ -75,7 +75,7 @@ export default function App() {
   const askAgent = useCallback((q) => { setAgentOpen(true); agentState.ask(q); }, [agentState.ask]);
   useKey("mod+k", useCallback(() => setPaletteOpen((o) => !o), []));
 
-  const shell = { route, go, agentOpen, setAgentOpen, askAgent, scope, setScope, openPalette: () => setPaletteOpen(true), openConsoleAi: () => setConsoleAi(true), theme, setTheme, working: agentState.turns.some((t) => !t.answering) };
+  const shell = { route, go, agentOpen, setAgentOpen, askAgent, scope, setScope, openPalette: () => setPaletteOpen(true), openConsoleAi: (target) => setConsoleAi(target?.live ? target : true), theme, setTheme, working: agentState.turns.some((t) => !t.answering) };
   const Screen = current.el;
   const hasInvite = new URLSearchParams(window.location.search).has("invite");
   if (L.realLive && !L.session) return <Loading />;
@@ -118,7 +118,7 @@ export default function App() {
           </div>
         </motion.div>
         <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-        <ConsoleAi open={consoleAi} onClose={() => setConsoleAi(false)} />
+        <ConsoleAi open={!!consoleAi} target={typeof consoleAi === "object" ? consoleAi : null} onClose={() => setConsoleAi(false)} />
       </div>
     </Ctx.Provider>
   );
